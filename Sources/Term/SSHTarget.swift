@@ -1,5 +1,3 @@
-import Observation
-
 /// Where a running ssh command is connected.
 struct SSHTarget: Hashable {
     private static let optionsWithValue = Set("BbcDEeFIiJLlmOoPpQRSWw")
@@ -44,19 +42,5 @@ struct SSHTarget: Hashable {
         } else {
             host = destination
         }
-    }
-}
-
-/// Which hosts the terminals in one window are on.
-@MainActor
-@Observable
-final class SSHActivity {
-    private(set) var focused: SSHTarget?
-    private(set) var open: Set<SSHTarget> = []
-
-    /// Assigning an equal value would redraw the sidebar for nothing.
-    func update(focused: SSHTarget?, open: Set<SSHTarget>) {
-        if focused != self.focused { self.focused = focused }
-        if open != self.open { self.open = open }
     }
 }

@@ -116,6 +116,11 @@ final class SSHProfiles {
             saved.map { SSHLogin(source: .saved($0)) } + hosts.map { SSHLogin(source: .config($0)) })
     }
 
+    /// The machine's name in the sidebar, or the host when it is not one of them.
+    func machineName(for target: SSHTarget) -> String {
+        machines.first { $0.matches(target) }?.name ?? target.host
+    }
+
     func isHidden(_ login: SSHLogin) -> Bool {
         if case .config(let host) = login.source { return hidden.contains(host.alias) }
         return false

@@ -8,11 +8,6 @@ final class TerminalWindows {
     let sshProfiles = SSHProfiles()
     private let makeSession: (String?) -> (any TerminalSession)?
 
-    /// Every window shows a tab bar during a drag, so that a tab can be dropped on it.
-    var isDragging = false {
-        didSet { for window in all { window.updateTabBar() } }
-    }
-
     var front: TerminalWindow? { all.first { $0.window.isMainWindow } }
     var key: TerminalWindow? { all.first { $0.window.isKeyWindow } }
     var sessions: [any TerminalSession] { all.flatMap(\.panes).map(\.session) }
@@ -24,6 +19,11 @@ final class TerminalWindows {
 
     func newWindow() {
         guard let tab = makeTab() else { return }
+        open(tab, frame: all.last?.window.frame.offsetBy(dx: 24, dy: -24))
+    }
+
+    /// Opens a tab that was in the overlay as a window of its own.
+    func adopt(_ tab: Tab) {
         open(tab, frame: all.last?.window.frame.offsetBy(dx: 24, dy: -24))
     }
 
@@ -40,6 +40,31 @@ final class TerminalWindows {
         }
         guard let tab = makeTab(connection) else { return }
         place(tab, beside: pane, on: sideBySide ? .right : .down)
+    }
+
+    /// Every session in every window, this window's first, then every machine that can be connected to.
+    func jumpEntries(from window: TerminalWindow) -> [JumpEntry] {
+        for window in all { window.updateList() }
+        let windows = [window] + all.filter { $0 !== window }
+        let sessions = windows.flatMap(\.list.items).map { item in
+            JumpEntry(
+                name: item.name, detail: item.detail,
+                place: item.target.map(sshProfiles.machineName) ?? "This Mac", color: item.state.color
+            ) {
+                guard let window = item.pane.tab?.window else { return }
+                window.window.makeKeyAndOrderFront(nil)
+                window.show(item.pane)
+            }
+        }
+        let logins = sshProfiles.machines.flatMap { machine in
+            machine.logins.filter { !sshProfiles.isHidden($0) }.map { login in
+                JumpEntry(name: "Connect to \(machine.name)", detail: "", place: login.label, color: nil) {
+                    [weak self, weak window] in
+                    if let window { self?.newTab(in: window, connectingTo: login.connection) }
+                }
+            }
+        }
+        return sessions + logins
     }
 
     func remove(_ window: TerminalWindow) {

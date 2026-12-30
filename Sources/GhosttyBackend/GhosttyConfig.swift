@@ -17,6 +17,7 @@ func makeGhosttyConfig(_ settings: TerminalSettings) throws -> ghostty_config_t 
         "foreground = \(settings.foreground)",
         "cursor-color = \(settings.cursor)",
         "cursor-text = \(settings.cursorText)",
+        "cursor-style = \(settings.cursorShape.rawValue)",
         "selection-background = \(settings.selectionBackground)",
         "selection-foreground = \(settings.selectionForeground)",
         // A blinking cursor redraws forever, even when nothing changes.

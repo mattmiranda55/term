@@ -26,7 +26,7 @@ final class PaneView: NSView {
         session.onTitleChange = { [weak self] title in
             guard let self else { return }
             self.title = titleWithConnection(title)
-            if let tab { tab.window?.tabChanged(tab) }
+            if let tab { tab.host?.tabChanged(tab) }
         }
         session.onExit = { [weak self] in
             if let self { tab?.close(self) }
@@ -82,16 +82,22 @@ private final class PaneHandleView: NSView {
     private var pane: PaneView { superview as! PaneView }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.white.withAlphaComponent(0.5).setFill()
+        Theme.text.withAlphaComponent(0.5).setFill()
         let grip = bounds.insetBy(dx: 12, dy: 4)
         NSBezierPath(roundedRect: grip, xRadius: 2, yRadius: 2).fill()
     }
 
     override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .openHand)
+        if canDrag { addCursorRect(bounds, cursor: .openHand) }
     }
 
-    override func mouseEntered(with event: NSEvent) { alphaValue = 1 }
+    /// The overlay has no splits, so there is nowhere to drag a terminal to.
+    private var canDrag: Bool { pane.tab?.window != nil }
+
+    override func mouseEntered(with event: NSEvent) {
+        if canDrag { alphaValue = 1 }
+    }
+
     override func mouseExited(with event: NSEvent) { alphaValue = 0 }
 
     override func mouseDown(with event: NSEvent) {
@@ -99,6 +105,7 @@ private final class PaneHandleView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        guard canDrag else { return }
         alphaValue = 0
         TabDrag.begin(pane.tab!, pane: pane, from: self, event: event)
     }

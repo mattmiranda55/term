@@ -16,6 +16,11 @@ final class TabDrag: NSObject, NSDraggingSource {
     /// Set when the dragged tab was hidden to show the terminals behind it.
     var steppedAside = false
 
+    /// Whether the pointer has moved enough since it was pressed to mean a drag.
+    static func isFar(_ event: NSEvent, from start: NSPoint) -> Bool {
+        hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) > 4
+    }
+
     static func begin(_ tab: Tab, pane: PaneView?, from view: NSView, event: NSEvent) {
         guard active == nil else { return }
         let drag = TabDrag(tab, pane: pane)
@@ -90,7 +95,6 @@ final class TabDrag: NSObject, NSDraggingSource {
     func ignoreModifierKeys(for session: NSDraggingSession) -> Bool { true }
 
     func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {
-        windows.isDragging = true
         // A drag cancelled with Escape otherwise looks the same as one dropped outside every window.
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.keyCode == Self.escapeKey { self?.wasCancelled = true }
@@ -103,7 +107,6 @@ final class TabDrag: NSObject, NSDraggingSource {
     ) {
         NSEvent.removeMonitor(escapeMonitor!)
         Self.active = nil
-        windows.isDragging = false
         guard operation == [], isValid else { return }
 
         if wasCancelled || windows.contains(screenPoint) {

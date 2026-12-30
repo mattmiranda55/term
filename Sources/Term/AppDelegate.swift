@@ -26,12 +26,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.mainMenu = makeMainMenu()
 
         do {
-            engine = try GhosttyEngine(settings: .tokyoNight)
-            overlay = Overlay()
+            engine = try GhosttyEngine(settings: Look.shared.terminalSettings)
+            overlay = Overlay(
+                machineName: windows.sshProfiles.machineName,
+                makeSession: { [unowned self] in makeSession(input: nil) },
+                popOut: { [unowned self] in windows.adopt($0) })
             hotKey = try HotKey(keyCode: kVK_ANSI_Grave, modifiers: cmdKey) { [self] in toggleOverlay() }
         } catch {
             fatalError("Term could not start: \(error)")
         }
+
+        Look.shared.onChange = { [self] in lookChanged() }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button!.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: "Term")
@@ -57,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let sessions = windows.sessions + [overlay.session].compactMap { $0 }
+        let sessions = windows.sessions + overlay.sessions
         let programs = sessions.compactMap(\.runningProgram)
         if programs.isEmpty { return .terminateNow }
         let names = programs.formatted()
@@ -79,7 +84,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func newWindow() { windows.newWindow() }
 
     @objc private func newTab() {
-        if let window = windows.front {
+        if overlay.isFocused {
+            overlay.newTab()
+        } else if let window = windows.front {
             windows.newTab(in: window)
         } else {
             windows.newWindow()
@@ -99,20 +106,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc private func toggleSidebar() { windows.front?.toggleSidebar() }
 
-    @objc private func selectPreviousTab() { windows.front?.selectTab(offset: -1) }
-    @objc private func selectNextTab() { windows.front?.selectTab(offset: 1) }
+    @objc private func jump() { windows.front?.toggleJumpBox() }
+
+    @objc private func selectPreviousTab() { stepTab(by: -1) }
+    @objc private func selectNextTab() { stepTab(by: 1) }
+
+    private func stepTab(by offset: Int) {
+        if overlay.isFocused { overlay.selectTab(offset: offset) } else { windows.front?.selectTab(offset: offset) }
+    }
 
     @objc private func selectTab(_ item: NSMenuItem) {
+        if overlay.isFocused {
+            overlay.selectTab(at: item.tag - 1)
+            return
+        }
         guard let window = windows.front, item.tag <= window.tabs.count else { return }
         window.select(window.tabs[item.tag - 1])
     }
 
     @objc private func toggleOverlay() {
-        if overlay.session == nil {
-            guard let session = makeSession(input: nil) else { return }
-            overlay.session = session
-            applyOverlayOpacity()
-        }
         overlay.toggle()
     }
 
@@ -138,11 +150,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             window.title = "Term Settings"
             // Like the overlay, this takes the keyboard without making Term the active app.
             window.styleMask = [.titled, .closable, .nonactivatingPanel]
-            window.level = .floating
+            // Above the overlay, which would otherwise cover its own settings.
+            window.level = NSWindow.Level(NSWindow.Level.floating.rawValue + 1)
             window.hidesOnDeactivate = false
             window.isReleasedWhenClosed = false
             window.center()
             settingsWindow = window
+            // macOS would otherwise open the color picker again with Term, and leave it open without the settings.
+            NSColorPanel.shared.isRestorable = false
+            NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification, object: window, queue: .main
+            ) { _ in
+                MainActor.assumeIsolated { NSColorPanel.shared.close() }
+            }
         } else if !settingsWindow!.isVisible {
             // Start at login can also be changed in System Settings, so read it again.
             settingsWindow!.contentViewController = makeSettingsView()
@@ -151,43 +171,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         settingsWindow!.makeKey()
     }
 
+    private func lookChanged() {
+        do {
+            try engine.apply(Look.shared.terminalSettings)
+        } catch {
+            fatalError("Term could not apply the terminal settings: \(error)")
+        }
+        for window in windows.all { window.lookChanged() }
+        // After the engine, which makes every background solid.
+        overlay.lookChanged()
+    }
+
     private func makeSettingsView() -> NSViewController {
         NSHostingController(rootView: SettingsView(
-            onOpacityChange: { [self] in setOpacity($0) },
+            onOpacityChange: { [self] in
+                Preferences.opacity = $0
+                overlay.lookChanged()
+            },
+            onBlurChange: { [self] in overlay.lookChanged() },
             onPlacementChange: { [self] in overlay.reopen() },
             onGapChange: { [self] in overlay.gapChanged() }))
     }
 
-    private func setOpacity(_ opacity: Double) {
-        Preferences.opacity = opacity
-        applyOverlayOpacity()
-    }
-
-    private func applyOverlayOpacity() {
-        var settings = TerminalSettings.tokyoNight
-        settings.backgroundOpacity = Preferences.opacity
-        do {
-            try overlay.session?.apply(settings)
-        } catch {
-            fatalError("Term could not apply the opacity: \(error)")
-        }
-    }
-
     // MARK: Menus
 
-    /// The overlay has no tabs or splits, so these keys must not change a window behind it.
+    /// The overlay has no splits or sidebar, so these keys must not change a window behind it.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let windowActions = [
-            #selector(newTab), #selector(selectTab), #selector(selectPreviousTab), #selector(selectNextTab),
             #selector(splitRight), #selector(splitDown), #selector(moveFocus), #selector(toggleSidebar),
+            #selector(jump),
         ]
         return !(overlay.isFocused && windowActions.contains(item.action!))
     }
 
-    /// In the overlay, Cmd+W only hides it. Its shell keeps running.
+    /// In the overlay, Cmd+W closes a tab. The last one is only hidden, and its shell keeps running.
     @objc private func closeFrontWindow() {
         if overlay.isFocused {
-            overlay.close()
+            overlay.closeSelectedTab()
         } else if let window = windows.key {
             window.closeFocusedPane()
         } else {
@@ -223,8 +243,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
 
+        // Cmd+K, the usual key for this, opens the jump box.
+        edit.addItem(withTitle: "Clear", action: #selector(TerminalCommands.clearScreen(_:)), keyEquivalent: "K")
+
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize), keyEquivalent: "m")
+        window.addItem(withTitle: "Jump to...", action: #selector(jump), keyEquivalent: "k")
         let sidebar = window.addItem(
             withTitle: "Show or Hide Sidebar", action: #selector(toggleSidebar), keyEquivalent: "s")
         sidebar.keyEquivalentModifierMask = [.command, .control]

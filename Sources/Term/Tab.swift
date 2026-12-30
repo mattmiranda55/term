@@ -4,6 +4,17 @@ enum Direction: Int {
     case left, right, up, down
 }
 
+/// What shows a tab: a window or the overlay.
+@MainActor
+protocol TabHost: AnyObject {
+    func tabChanged(_ tab: Tab)
+    /// Takes the tab out. Its shells end unless something else keeps the tab.
+    func detach(_ tab: Tab)
+    func focusTerminal()
+    /// Call before moving the focused terminal, or it can go on acting as if it had the keyboard.
+    func releaseKeyboard()
+}
+
 /// One or more terminals that show together. A tab can move between windows with its shells running.
 @MainActor
 final class Tab {
@@ -11,7 +22,9 @@ final class Tab {
     private(set) var panes: [PaneView]
     private(set) var focused: PaneView
     /// Nil while the tab is being moved, and after it closes.
-    weak var window: TerminalWindow?
+    weak var host: (any TabHost)?
+    /// Nil in the overlay too.
+    var window: TerminalWindow? { host as? TerminalWindow }
 
     var title: String { focused.title }
 
@@ -63,13 +76,13 @@ final class Tab {
     /// Ends the shell in `pane`, and closes the tab when it was the last one.
     func close(_ pane: PaneView) {
         guard panes.count > 1 else {
-            window?.detach(self)
+            host?.detach(self)
             return
         }
-        window?.releaseKeyboard()
+        host?.releaseKeyboard()
         detach(pane)
-        window?.tabChanged(self)
-        window?.focusTerminal()
+        host?.tabChanged(self)
+        host?.focusTerminal()
     }
 
     // MARK: Focus

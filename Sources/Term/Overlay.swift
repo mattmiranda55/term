@@ -1,30 +1,43 @@
 import AppKit
 import TerminalInterface
 
-/// The terminal panel that opens out of the notch.
+/// The terminal panel that opens out of the notch. It has its own tabs.
 @MainActor
-final class Overlay: NSObject, NSWindowDelegate {
+final class Overlay: NSObject, NSWindowDelegate, TabHost {
     private let panel = OverlayPanel()
     private let content = OverlayContentView()
     private let makeRoom = MakeRoom(findWindow: OtherWindow.focused) { Preferences.roomChanges = $0 }
     private var layout: RoomLayout!
     private var isOpen = false
+    private let list: SessionList
+    /// Tells the user about a failure itself and returns nil.
+    private let makeSession: () -> (any TerminalSession)?
+    private let popOut: (Tab) -> Void
 
-    /// Nil until the overlay is first opened, and again after its shell exits.
-    var session: (any TerminalSession)? {
-        didSet {
-            content.terminal = session?.view
-            session?.onExit = { [weak self] in
-                self?.close()
-                self?.session = nil
-            }
-        }
-    }
+    /// Empty until the overlay is first opened, and again after its last shell exits.
+    private var tabs: [Tab] = []
+    /// Nil only when there are no tabs.
+    private var selected: Tab?
 
+    private var panes: [PaneView] { tabs.flatMap(\.panes) }
+    var sessions: [any TerminalSession] { panes.map(\.session) }
     var isFocused: Bool { panel.isKeyWindow }
 
-    override init() {
+    init(
+        machineName: @escaping (SSHTarget) -> String,
+        makeSession: @escaping () -> (any TerminalSession)?, popOut: @escaping (Tab) -> Void
+    ) {
+        list = SessionList(machineName: machineName)
+        self.makeSession = makeSession
+        self.popOut = popOut
         super.init()
+        content.strip = OverlayStripHostingView(rootView: OverlayStripView(
+            sessions: list,
+            select: { [weak self] in self?.select($0) },
+            close: { [weak self] in self?.confirmClosing($0) },
+            add: { [weak self] in self?.newTab() },
+            popOut: { [weak self] in self?.popOutSelectedTab() }))
+        lookChanged()
         panel.contentView = content
         panel.delegate = self
         OtherWindow.limitWaiting()
@@ -37,7 +50,8 @@ final class Overlay: NSObject, NSWindowDelegate {
     /// Opens the overlay, focuses it if another window has the keyboard, or hides it.
     func toggle() {
         if !isOpen {
-            open()
+            if tabs.isEmpty { newTab() }
+            if !tabs.isEmpty { open() }
         } else if panel.isKeyWindow {
             close()
         } else {
@@ -60,7 +74,8 @@ final class Overlay: NSObject, NSWindowDelegate {
         content.roundedCorners = edge.innerCorners
         panel.orderFrontRegardless()
         if takingKeyboard { panel.makeKey() }
-        panel.makeFirstResponder(session!.view)
+        focusTerminal()
+        updateStrip()
         content.reveal(true, from: hiddenPart(on: screen))
         guard movesWindows else { return }
         // After the overlay is on its way, because a slow app would hold it up.
@@ -126,6 +141,116 @@ final class Overlay: NSObject, NSWindowDelegate {
         if isOpen, !NSScreen.screens.contains(where: { $0.frame == layout.screen }) { close() }
     }
 
+    // MARK: Tabs
+
+    func newTab() {
+        guard let session = makeSession() else { return }
+        applyLook(to: session)
+        let tab = Tab(PaneView(session, connection: nil))
+        tab.host = self
+        tabs.insert(tab, at: selected.map { index(of: $0) + 1 } ?? 0)
+        content.add(tab.root)
+        select(tab)
+    }
+
+    private func index(of tab: Tab) -> Int { tabs.firstIndex { $0 === tab }! }
+
+    private func select(_ tab: Tab) {
+        releaseKeyboard()
+        selected = tab
+        content.show(tab.root)
+        updateStrip()
+        focusTerminal()
+    }
+
+    func selectTab(at index: Int) {
+        if tabs.indices.contains(index) { select(tabs[index]) }
+    }
+
+    /// `offset` is 1 for the next tab and -1 for the previous one.
+    func selectTab(offset: Int) {
+        guard let selected else { return }
+        select(tabs[(index(of: selected) + offset + tabs.count) % tabs.count])
+    }
+
+    func closeSelectedTab() {
+        if tabs.count > 1, let selected { confirmClosing(selected) } else { close() }
+    }
+
+    private func confirmClosing(_ tab: Tab) {
+        Term.confirmClosing(tab.panes, in: panel) { [weak self] in
+            if tab.host === self { self?.detach(tab) }
+        }
+    }
+
+    /// Hides the overlay when it was the last tab.
+    func detach(_ tab: Tab) {
+        let index = index(of: tab)
+        if tab === selected { releaseKeyboard() }
+        tabs.remove(at: index)
+        tab.host = nil
+        if tabs.isEmpty {
+            selected = nil
+            if isOpen { close() }
+        } else if tab === selected {
+            select(tabs[min(index, tabs.count - 1)])
+        }
+        tab.root.removeFromSuperview()
+        updateStrip()
+    }
+
+    /// Turns the selected tab into a window. Its shell keeps running.
+    private func popOutSelectedTab() {
+        guard let tab = selected else { return }
+        detach(tab)
+        if isOpen { close() }
+        for pane in tab.panes { apply(Look.shared.terminalSettings, to: pane.session) }
+        popOut(tab)
+    }
+
+    func tabChanged(_ tab: Tab) {
+        updateStrip()
+        // The shell sets its title just before it starts a program, so look again soon.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.updateStrip() }
+    }
+
+    private func updateStrip() {
+        list.update(panes, focused: selected?.focused)
+    }
+
+    func focusTerminal() {
+        if let selected { panel.makeFirstResponder(selected.focused.session.view) }
+    }
+
+    func releaseKeyboard() {
+        panel.makeFirstResponder(nil)
+    }
+
+    // MARK: Look
+
+    /// Applies the theme, font, opacity and blur settings.
+    func lookChanged() {
+        panel.appearance = Theme.appearance
+        content.borderColor = Theme.text.withAlphaComponent(0.15)
+        content.stripColor = Theme.background.withAlphaComponent(Preferences.opacity)
+        sessions.forEach(applyLook)
+        panel.setBlur(Preferences.overlayBlur && Preferences.opacity < 1)
+    }
+
+    private func applyLook(to session: any TerminalSession) {
+        var settings = Look.shared.terminalSettings
+        settings.backgroundOpacity = Preferences.opacity
+        apply(settings, to: session)
+    }
+
+    private func apply(_ settings: TerminalSettings, to session: any TerminalSession) {
+        do {
+            try session.apply(settings)
+        } catch {
+            fatalError("Term could not apply the terminal settings: \(error)")
+        }
+    }
+
     // MARK: Resizing
 
     /// Keeps the panel attached to its edge of the screen while another edge is dragged.
@@ -182,7 +307,17 @@ private final class OverlayPanel: NSPanel {
     }
 
     override var canBecomeKey: Bool { true }
+
+    /// macOS has no public way to blur behind a window whose contents are drawn elsewhere. Ghostty and iTerm2 use this too.
+    func setBlur(_ isOn: Bool) {
+        _ = CGSSetWindowBackgroundBlurRadius(CGSMainConnectionID(), windowNumber, isOn ? 24 : 0)
+    }
 }
+
+@_silgen_name("CGSMainConnectionID")
+private func CGSMainConnectionID() -> UInt32
+@_silgen_name("CGSSetWindowBackgroundBlurRadius")
+private func CGSSetWindowBackgroundBlurRadius(_ connection: UInt32, _ window: Int, _ radius: Int32) -> Int32
 
 private final class OverlayContentView: NSView {
     static let hideDuration = 0.14
@@ -196,12 +331,39 @@ private final class OverlayContentView: NSView {
         }
     }
 
-    var terminal: NSView? {
+    private let stripBackground = CALayer()
+    var stripColor = NSColor.clear {
+        didSet {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            stripBackground.backgroundColor = stripColor.cgColor
+            CATransaction.commit()
+        }
+    }
+    var borderColor = NSColor.clear {
+        didSet { layer!.borderColor = borderColor.cgColor }
+    }
+    var strip: NSView? {
         didSet {
             oldValue?.removeFromSuperview()
-            if let terminal { addSubview(terminal) }
+            if let strip { addSubview(strip) }
             needsLayout = true
         }
+    }
+
+    /// Adds a tab's terminal without showing it.
+    func add(_ root: PaneRootView) {
+        root.isHidden = true
+        root.frame = terminalFrame
+        addSubview(root)
+    }
+
+    func show(_ root: PaneRootView) {
+        for case let other as PaneRootView in subviews { other.isHidden = other !== root }
+    }
+
+    private var terminalFrame: NSRect {
+        NSRect(x: 0, y: 0, width: bounds.width, height: max(1, bounds.height - OverlayStripView.height))
     }
 
     init() {
@@ -209,10 +371,10 @@ private final class OverlayContentView: NSView {
         wantsLayer = true
         layer!.cornerRadius = Self.cornerRadius
         layer!.borderWidth = 1
-        layer!.borderColor = NSColor.white.withAlphaComponent(0.15).cgColor
         revealMask.backgroundColor = NSColor.black.cgColor
         revealMask.cornerRadius = Self.cornerRadius
         layer!.mask = revealMask
+        layer!.addSublayer(stripBackground)
     }
 
     required init?(coder: NSCoder) {
@@ -221,7 +383,15 @@ private final class OverlayContentView: NSView {
 
     override func layout() {
         super.layout()
-        terminal?.frame = bounds
+        let height = OverlayStripView.height
+        let stripFrame = NSRect(x: 0, y: bounds.height - height, width: bounds.width, height: height)
+        strip?.frame = stripFrame
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        stripBackground.frame = stripFrame
+        CATransaction.commit()
+        // Hidden tabs keep up, so their text does not rewrap when they are shown.
+        for case let root as PaneRootView in subviews { root.frame = terminalFrame }
         guard isRevealed, revealMask.animationKeys() == nil else { return }
         setMask(bounds)
     }

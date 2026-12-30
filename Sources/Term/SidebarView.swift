@@ -1,15 +1,18 @@
 import SwiftUI
 
-/// The floating panel of SSH machines on the left of a window.
+/// Every session in the window, grouped by the machine it is on.
 struct SidebarView: View {
-    static let width: CGFloat = 236
+    static let width: CGFloat = 212
 
     enum Placement {
         case tab, split
     }
 
     let profiles: SSHProfiles
-    let activity: SSHActivity
+    let sessions: SessionList
+    let show: (PaneView) -> Void
+    let close: (PaneView) -> Void
+    let newTab: () -> Void
     let connect: (SSHConnection, Placement) -> Void
 
     @State private var editing: SSHProfile?
@@ -17,47 +20,47 @@ struct SidebarView: View {
     @State private var showsHidden = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private enum Item: Identifiable {
-        case local
-        /// Connected to, but not one of the machines.
-        case unlisted(SSHTarget)
-        case machine(SSHMachine)
-
-        var id: String {
-            switch self {
-            case .local: "local"
-            case .unlisted: "unlisted"
-            case .machine(let machine): machine.id
-            }
-        }
+    private struct Group: Identifiable {
+        let id: String
+        let name: String
+        /// Nil for this Mac, and for a host that is not one of the machines.
+        var machine: SSHMachine?
+        let items: [SessionItem]
     }
 
-    /// One flat list with the current place first, so that a machine slides between the card and its row.
-    private var items: [Item] {
-        let machines = profiles.machines
-        let current: Item
-        if let target = activity.focused {
-            if let machine = machines.first(where: { $0.matches(target) }) {
-                let login = machine.login(for: target)
-                current = .machine(machine.keeping { isShown($0) || $0 == login })
-            } else {
-                current = .unlisted(target)
-            }
-        } else {
-            current = .local
+    /// This Mac, the machines in their own order, then hosts that are not one of them. Nothing moves when you connect.
+    private var groups: [Group] {
+        var remote = sessions.items.filter { $0.target != nil }
+        var groups = [Group(id: "local", name: "This Mac", items: sessions.items.filter { $0.target == nil })]
+        for machine in profiles.machines {
+            let items = remote.filter { machine.matches($0.target!) }
+            remote.removeAll { machine.matches($0.target!) }
+            let shown = machine.keeping { showsHidden || !profiles.isHidden($0) }
+            if items.isEmpty && shown.logins.isEmpty { continue }
+            groups.append(Group(id: machine.id, name: machine.name, machine: shown, items: items))
         }
-        let others = machines.filter { $0.id != current.id }.map { $0.keeping(isShown) }
-        return [current] + others.filter { !$0.logins.isEmpty }.map(Item.machine)
+        for item in remote where !groups.contains(where: { $0.id == "host \(item.target!.host)" }) {
+            let host = item.target!.host
+            groups.append(Group(id: "host \(host)", name: host, items: remote.filter { $0.target!.host == host }))
+        }
+        return groups
     }
-
-    private func isShown(_ login: SSHLogin) -> Bool { showsHidden || !profiles.isHidden(login) }
 
     var body: some View {
-        let items = items
+        let groups = groups
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(items) { row($0, isCurrent: $0.id == items[0].id) }
+                    ForEach(groups) { group in
+                        header(group)
+                            .padding(.top, group.id == "local" ? 0 : 8)
+                        ForEach(group.items) { item in
+                            SessionRow(
+                                item: item, name: item.name == group.name ? "~" : item.name, detail: detail(item),
+                                isSelected: item.id == sessions.focused,
+                                show: { show(item.pane) }, close: { close(item.pane) })
+                        }
+                    }
                     if let error = profiles.configError {
                         Text(error).font(.caption).foregroundStyle(.red).padding(8)
                     }
@@ -71,9 +74,10 @@ struct SidebarView: View {
                         PanelButton(title: showsHidden ? "Leave out hidden logins" : "Show hidden logins") {
                             showsHidden.toggle()
                         }
+                        .padding(.top, 8)
                     }
                 }
-                .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: items.map(\.id))
+                .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: groups.map { $0.items.map(\.id) })
             }
             .scrollIndicators(.never)
             PanelButton(title: "Add machine", systemImage: "plus") { editing = SSHProfile() }
@@ -81,8 +85,6 @@ struct SidebarView: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: Theme.panel), in: .rect(cornerRadius: 12))
-        .padding([.leading, .bottom], 12)
         .sheet(item: $editing) { SSHProfileEditor(profile: $0, save: profiles.save) }
         .alert("Delete \(deleting?.name ?? "")?", isPresented: isDeleting, presenting: deleting) { profile in
             Button("Delete", role: .destructive) { profiles.delete(profile) }
@@ -92,60 +94,51 @@ struct SidebarView: View {
         }
     }
 
+    /// The login for a session on another machine, or what a local one is doing.
+    private func detail(_ item: SessionItem) -> String {
+        guard let target = item.target else { return item.detail }
+        if !target.user.isEmpty { return target.user }
+        return profiles.machines.lazy.compactMap { $0.login(for: target)?.label }.first ?? ""
+    }
+
     private var isDeleting: Binding<Bool> {
         Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
     }
 
-    private func row(_ item: Item, isCurrent: Bool) -> some View {
-        Group {
-            switch item {
-            case .local:
-                MachineRow(name: "This Mac", isCurrent: isCurrent, isRemote: false) { CardNote(text: "Local shell") }
-            case .unlisted(let target):
-                MachineRow(name: target.host, isCurrent: isCurrent) { CardNote(text: target.address) }
-            case .machine(let machine):
-                MachineRow(
-                    name: machine.name, isCurrent: isCurrent, isOpen: activity.open.contains(where: machine.matches)
-                ) {
-                    logins(of: machine, current: isCurrent ? activity.focused : nil)
-                }
-                .contextMenu {
-                    ForEach(machine.logins) { login in
-                        if machine.logins.count == 1 { menuItems(login) } else { Menu(login.label) { menuItems(login) } }
-                    }
-                }
-            }
-        }
-        .padding(.bottom, isCurrent ? 6 : 0)
-        .background(isCurrent ? Color(nsColor: Theme.panel) : .clear)
-        // Keeps the card in view while the list scrolls under it.
-        .visualEffect { content, proxy in
-            content.offset(y: isCurrent ? max(0, -proxy.frame(in: .scrollView).minY) : 0)
-        }
-        .zIndex(isCurrent ? 1 : 0)
-    }
-
     @ViewBuilder
-    private func logins(of machine: SSHMachine, current target: SSHTarget?) -> some View {
-        let current = target.flatMap(machine.login)
-        HStack(spacing: 4) {
-            if let target, current == nil {
-                CardNote(text: target.user.isEmpty ? "other login" : target.user)
-            }
-            if machine.logins.count > 3 {
-                if let current { CardNote(text: current.label) }
-                Menu("\(machine.logins.count) logins") {
-                    ForEach(machine.logins) { login in Menu(login.label) { menuItems(login) } }
-                }
-                .controlSize(.small)
-                .fixedSize()
-            } else {
-                ForEach(machine.logins) { login in
-                    LoginButton(login: login, isCurrent: login == current, isDimmed: profiles.isHidden(login)) {
-                        connect(login.connection, .tab)
+    private func header(_ group: Group) -> some View {
+        if let machine = group.machine {
+            let only = machine.logins.count == 1 ? machine.logins[0] : nil
+            GroupHeader(name: group.name, isRemote: true, isOpen: !group.items.isEmpty, action: {
+                if let item = group.items.first { show(item.pane) } else if let only { connect(only.connection, .tab) }
+            }) {
+                if let only {
+                    AddButton(help: "Connect to \(only.connection.name) in a new tab (\(only.address))") {
+                        connect(only.connection, .tab)
                     }
-                    .contextMenu { menuItems(login) }
+                } else if machine.logins.count > 3 {
+                    Menu("\(machine.logins.count) logins") {
+                        ForEach(machine.logins) { login in Menu(login.label) { menuItems(login) } }
+                    }
+                    .controlSize(.small)
+                    .fixedSize()
+                } else {
+                    ForEach(machine.logins) { login in
+                        LoginButton(login: login, isDimmed: profiles.isHidden(login)) { connect(login.connection, .tab) }
+                            .contextMenu { menuItems(login) }
+                    }
                 }
+            }
+            .contextMenu {
+                ForEach(machine.logins) { login in
+                    if only != nil { menuItems(login) } else { Menu(login.label) { menuItems(login) } }
+                }
+            }
+        } else {
+            GroupHeader(name: group.name, isRemote: group.id != "local", isOpen: !group.items.isEmpty, action: {
+                if let item = group.items.first { show(item.pane) } else { newTab() }
+            }) {
+                if group.id == "local" { AddButton(help: "New tab on this Mac", action: newTab) }
             }
         }
     }
@@ -168,70 +161,144 @@ struct SidebarView: View {
     }
 }
 
-/// A machine in the list, or the card at the top when it is the current one.
-private struct MachineRow<Detail: View>: View {
+/// A machine's name. Clicking it goes to its first session, or connects when there is none.
+private struct GroupHeader<Buttons: View>: View {
     let name: String
-    let isCurrent: Bool
-    var isRemote = true
-    var isOpen = false
-    @ViewBuilder let detail: Detail
-    @State private var isHovered = false
+    let isRemote: Bool
+    let isOpen: Bool
+    let action: () -> Void
+    @ViewBuilder let buttons: Buttons
 
     var body: some View {
-        // Swapping the layout keeps the name and buttons, so they move instead of being redrawn.
-        let layout = isCurrent
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6)) : AnyLayout(HStackLayout(spacing: 6))
-        layout {
-            Text(name)
-                .font(.system(size: isCurrent ? 16 : 12, weight: isCurrent ? .medium : .regular))
-                .foregroundStyle(Color(nsColor: isCurrent && isRemote ? Theme.connectedText : Theme.text))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .frame(minWidth: 50, maxWidth: .infinity, alignment: .leading)
-                .help(name)
-            detail
+        HStack(spacing: 4) {
+            Button(action: action) {
+                Text(name)
+                    .font(.system(size: 12, weight: isOpen ? .medium : .regular))
+                    .foregroundStyle(Color(nsColor: isRemote && isOpen ? Theme.connectedText : Theme.secondaryText))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: 26)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help(name)
+            buttons
         }
-        .padding(.leading, isCurrent ? 11 : 19)
-        .padding(.trailing, isCurrent ? 11 : 5)
-        .padding(.vertical, isCurrent ? 9 : 0)
-        .frame(minHeight: isCurrent ? 62 : 33)
-        .overlay(alignment: .leading) {
-            Circle()
-                .fill(Color(nsColor: Theme.open))
-                .frame(width: 6, height: 6)
-                .padding(.leading, 7)
-                .opacity(isOpen && !isCurrent ? 1 : 0)
-        }
-        .background(background, in: .rect(cornerRadius: 8))
-        .contentShape(.rect)
-        .onHover { isHovered = $0 }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(isCurrent ? "\(name), current" : isOpen ? "\(name), open in this window" : name)
-    }
-
-    private var background: Color {
-        if isCurrent { return Color(nsColor: isRemote ? Theme.connected : Theme.raised) }
-        return isHovered ? Color(nsColor: Theme.rowHover) : .clear
+        .padding(.leading, 8)
+        .padding(.trailing, 4)
     }
 }
 
-private struct CardNote: View {
-    let text: String
+private struct AddButton: View {
+    let help: String
+    let action: () -> Void
+    @State private var isHovered = false
 
     var body: some View {
-        Text(text)
-            .font(.system(size: 11))
-            .foregroundStyle(Color(nsColor: Theme.text))
-            .lineLimit(1)
-            .truncationMode(.middle)
-            .frame(height: 19)
-            .help(text)
+        Button(action: action) {
+            Image(systemName: "plus")
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(Color(nsColor: isHovered ? Theme.text : Theme.secondaryText))
+                .frame(width: 20, height: 20)
+                .background(isHovered ? Color(nsColor: Theme.panel) : .clear, in: .rect(cornerRadius: 5))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .onHover { isHovered = $0 }
+        .accessibilityLabel(help)
+        .help(help)
+    }
+}
+
+private struct SessionRow: View {
+    let item: SessionItem
+    let name: String
+    let detail: String
+    let isSelected: Bool
+    let show: () -> Void
+    let close: () -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(Color(nsColor: item.state.color))
+                .frame(width: 6, height: 6)
+            Text(name)
+                .font(.system(size: 12))
+                .foregroundStyle(Color(nsColor: item.state == .remote ? Theme.connectedText : Theme.text))
+                .layoutPriority(1)
+            Spacer(minLength: 4)
+            Text(detail)
+                .font(.system(size: 11))
+                .foregroundStyle(Color(nsColor: Theme.secondaryText))
+                .opacity(isHovered ? 0 : 1)
+        }
+        .lineLimit(1)
+        .truncationMode(.middle)
+        .padding(.horizontal, 9)
+        .frame(height: 28)
+        .background(background, in: .rect(cornerRadius: 7))
+        .overlay { SessionMouseArea(pane: item.pane, click: show) }
+        .overlay(alignment: .trailing) {
+            if isHovered {
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(Color(nsColor: Theme.text))
+                        .frame(width: 28, height: 28)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close \(name)")
+            }
+        }
+        .onHover { isHovered = $0 }
+        .help(item.location)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(item.accessibilityName)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAction(.default, show)
+    }
+
+    private var background: Color {
+        if isSelected { return Color(nsColor: Theme.raised) }
+        return isHovered ? Color(nsColor: Theme.panel) : .clear
+    }
+}
+
+/// Clicks, and drags that AppKit's drop targets understand, which a SwiftUI drag would not be.
+private struct SessionMouseArea: NSViewRepresentable {
+    let pane: PaneView
+    let click: () -> Void
+
+    func makeNSView(context: Context) -> MouseView { MouseView() }
+
+    func updateNSView(_ view: MouseView, context: Context) {
+        view.pane = pane
+        view.click = click
+    }
+
+    final class MouseView: NSView {
+        weak var pane: PaneView?
+        var click: (() -> Void)?
+        private var mouseDownPoint = NSPoint.zero
+
+        override func mouseDown(with event: NSEvent) { mouseDownPoint = event.locationInWindow }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard TabDrag.isFar(event, from: mouseDownPoint), let pane, let tab = pane.tab else { return }
+            TabDrag.begin(tab, pane: pane, from: self, event: event)
+        }
+
+        /// Selecting here, not on mouse down, keeps the current terminals in view as drop targets.
+        override func mouseUp(with event: NSEvent) { click?() }
     }
 }
 
 private struct LoginButton: View {
     let login: SSHLogin
-    let isCurrent: Bool
     let isDimmed: Bool
     let action: () -> Void
     @State private var isHovered = false
@@ -245,16 +312,11 @@ private struct LoginButton: View {
                 .padding(.horizontal, 6)
                 .frame(height: 19)
                 .background(Color(nsColor: isHovered ? Theme.buttonHover : Theme.button), in: .rect(cornerRadius: 6))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 6)
-                        .strokeBorder(Color(nsColor: Theme.connectedText), lineWidth: isCurrent ? 1.5 : 0)
-                }
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .opacity(isDimmed ? 0.5 : 1)
         .onHover { isHovered = $0 }
-        .accessibilityValue(isCurrent ? "Current" : "")
         .help("Open \(login.connection.name) in a new tab (\(login.address))")
     }
 }

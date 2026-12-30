@@ -2,7 +2,7 @@ import AppKit
 import GhosttyKit
 import TerminalInterface
 
-final class GhosttySurfaceView: NSView, TerminalSession {
+final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
     var view: NSView { self }
     var onTitleChange: ((String) -> Void)?
     var onExit: (() -> Void)?
@@ -65,6 +65,17 @@ final class GhosttySurfaceView: NSView, TerminalSession {
     var runningCommand: [String]? {
         guard runningProgram != nil else { return nil }
         return processArguments(pid_t(ghostty_surface_foreground_pid(surface)))
+    }
+
+    var workingDirectory: String? {
+        var info = proc_vnodepathinfo()
+        let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+        let pid = pid_t(ghostty_surface_foreground_pid(surface))
+        guard proc_pidinfo(pid, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
+        let path = withUnsafeBytes(of: info.pvi_cdir.vip_path) {
+            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        return path.isEmpty ? nil : path
     }
 
     private func processInfo(_ pid: pid_t) -> proc_bsdshortinfo {
@@ -234,6 +245,7 @@ final class GhosttySurfaceView: NSView, TerminalSession {
 
     @objc func copy(_ sender: Any?) { runBinding("copy_to_clipboard") }
     @objc func paste(_ sender: Any?) { runBinding("paste_from_clipboard") }
+    @objc func clearScreen(_ sender: Any?) { runBinding("clear_screen") }
     override func selectAll(_ sender: Any?) { runBinding("select_all") }
 
     private func runBinding(_ action: String) {

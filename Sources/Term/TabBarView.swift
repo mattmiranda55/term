@@ -1,9 +1,9 @@
 import AppKit
 
-/// The row of tabs at the top of a window.
+/// The row of tabs at the top of a window, beside the window's buttons. Shown while the sidebar is not.
 final class TabBarView: NSView {
-    static let height: CGFloat = 28
-    private static let addButtonWidth: CGFloat = 30
+    private static let addButtonWidth: CGFloat = 28
+    private static let gap: CGFloat = 2
 
     weak var terminalWindow: TerminalWindow?
     private static let animationDuration = 0.18
@@ -19,7 +19,6 @@ final class TabBarView: NSView {
         selection.boxType = .custom
         selection.borderWidth = 0
         selection.cornerRadius = 6
-        selection.fillColor = Theme.raised
         addSubview(selection)
         addButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "New Tab")
         addButton.isBordered = false
@@ -39,20 +38,30 @@ final class TabBarView: NSView {
         fatalError("init(coder:) is not supported")
     }
 
+    /// Call before `update`, which colors the tabs.
+    func lookChanged() {
+        selection.fillColor = Theme.raised
+        addButton.contentTintColor = Theme.secondaryText
+    }
+
     /// Reuses the views of tabs that are still here, so a title change cannot interrupt a click.
-    func update(_ tabs: [Tab], selected: Tab) {
+    func update(_ tabs: [Tab], selected: Tab, list: SessionList) {
         let old = items
+        let oldWidths = old.map(\.naturalWidth)
         let isMoved = old.map { ObjectIdentifier($0.tab) } != tabs.map { ObjectIdentifier($0) }
             || selectedTab !== selected
         selectedTab = selected
         items = tabs.map { tab in old.first { $0.tab === tab } ?? TabItemView(tab) }
         for item in old where !items.contains(item) { item.removeFromSuperview() }
-        for item in items {
+        let sessions = tabs.compactMap { list.item(for: $0.focused) }
+        for (item, session) in zip(items, sessions) {
             if item.superview == nil { addSubview(item, positioned: .below, relativeTo: insertionLine) }
-            item.update(isSelected: item.tab === selected)
+            // Two tabs in one folder are told apart by what they run.
+            let isRepeated = sessions.filter { $0.name == session.name }.count > 1
+            item.update(session, showsDetail: isRepeated, isSelected: item.tab === selected)
         }
         // A title change must not cut off a move that is still running.
-        if isMoved { layoutItems(animated: !isHidden) }
+        if isMoved || oldWidths != items.map(\.naturalWidth) { layoutItems(animated: !isHidden) }
     }
 
     override func setFrameSize(_ newSize: NSSize) {
@@ -61,29 +70,37 @@ final class TabBarView: NSView {
     }
 
     private func layoutItems(animated: Bool) {
-        addButton.frame = NSRect(
-            x: bounds.width - Self.addButtonWidth, y: 0, width: Self.addButtonWidth, height: bounds.height)
-        let width = itemWidth
         let isAnimated = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         NSAnimationContext.runAnimationGroup { context in
             // Going through the animator with no duration also stops a move that is still running.
             context.duration = isAnimated ? Self.animationDuration : 0
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            for (index, item) in items.enumerated() {
-                let frame = NSRect(x: CGFloat(index) * width, y: 0, width: width, height: bounds.height)
+            var x: CGFloat = 0
+            for (item, width) in zip(items, widths()) {
+                let frame = NSRect(x: x, y: 0, width: width, height: bounds.height)
                 if item.frame.isEmpty { item.frame = frame } else { item.animator().frame = frame }
-                if item.tab === selectedTab { selection.animator().frame = frame.insetBy(dx: 2, dy: 3) }
+                if item.tab === selectedTab { selection.animator().frame = frame.insetBy(dx: 0, dy: 4) }
+                x += width + Self.gap
             }
+            let button = NSRect(x: x, y: 0, width: Self.addButtonWidth, height: bounds.height)
+            if addButton.frame.isEmpty { addButton.frame = button } else { addButton.animator().frame = button }
         }
     }
 
-    private var itemWidth: CGFloat {
-        items.isEmpty ? 0 : (bounds.width - Self.addButtonWidth) / CGFloat(items.count)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        Theme.background.setFill()
-        bounds.fill()
+    /// Each tab fits its name. When they do not all fit, only the longest ones shrink.
+    private func widths() -> [CGFloat] {
+        let natural = items.map(\.naturalWidth)
+        var space = bounds.width - Self.addButtonWidth - Self.gap * CGFloat(items.count)
+        var limit = CGFloat.infinity
+        for (index, width) in natural.sorted().enumerated() {
+            let share = space / CGFloat(natural.count - index)
+            if width > share {
+                limit = max(0, share)
+                break
+            }
+            space -= width
+        }
+        return natural.map { min($0, limit).rounded(.down) }
     }
 
     @objc private func addTab() {
@@ -103,8 +120,9 @@ final class TabBarView: NSView {
 
     override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
         guard let drag = sender.draggingSource as? TabDrag, drag.isValid else { return [] }
-        let x = CGFloat(insertionIndex(sender)) * itemWidth
-        insertionLine.frame = NSRect(x: max(0, x - 1), y: 2, width: 2, height: bounds.height - 4)
+        let index = insertionIndex(sender)
+        let x = index < items.count ? items[index].frame.minX : items.last?.frame.maxX ?? 0
+        insertionLine.frame = NSRect(x: max(0, x - 2), y: 4, width: 2, height: bounds.height - 8)
         insertionLine.isHidden = false
         return .move
     }
@@ -125,16 +143,23 @@ final class TabBarView: NSView {
 }
 
 private final class TabItemView: NSView {
-    private static let dragDistance: CGFloat = 4
+    private static let leading: CGFloat = 22
+    private static let trailing: CGFloat = 10
 
     let tab: Tab
     private let label = NSTextField(labelWithString: "")
     private let closeButton = NSButton()
+    private var dotColor = NSColor.clear
     private var isSelected = false
+    /// The width that shows the whole name, within reason.
+    private(set) var naturalWidth: CGFloat = 0
     private var isHovered = false {
         didSet {
             closeButton.isHidden = !isHovered
             needsDisplay = true
+            // The tab is in the title bar, where a drag would move the window. macOS decides that before
+            // mouseDown, and ignores mouseDownCanMoveWindow here.
+            window?.isMovable = !isHovered
         }
     }
     private var mouseDownPoint = NSPoint.zero
@@ -142,9 +167,8 @@ private final class TabItemView: NSView {
     init(_ tab: Tab) {
         self.tab = tab
         super.init(frame: .zero)
-        label.font = .systemFont(ofSize: 11)
-        label.alignment = .center
-        label.lineBreakMode = .byTruncatingMiddle
+        setAccessibilityElement(true)
+        setAccessibilityRole(.radioButton)
         addSubview(label)
         closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close Tab")
         closeButton.symbolConfiguration = .init(pointSize: 9, weight: .medium)
@@ -161,26 +185,48 @@ private final class TabItemView: NSView {
         fatalError("init(coder:) is not supported")
     }
 
-    func update(isSelected: Bool) {
+    func update(_ session: SessionItem, showsDetail: Bool, isSelected: Bool) {
         self.isSelected = isSelected
-        label.stringValue = tab.title
-        label.textColor = isSelected ? .labelColor : .secondaryLabelColor
-        toolTip = tab.title
+        dotColor = session.state.color
+        let nameColor = session.state == .remote ? Theme.connectedText : isSelected ? Theme.text : Theme.secondaryText
+        let font = NSFont.systemFont(ofSize: 12)
+        let text = NSMutableAttributedString(string: session.name, attributes: [.font: font, .foregroundColor: nameColor])
+        if showsDetail, !session.detail.isEmpty {
+            text.append(NSAttributedString(string: "  \(session.detail)", attributes: [
+                .font: NSFont.systemFont(ofSize: 11), .foregroundColor: Theme.secondaryText,
+            ]))
+        }
+        // An attributed string ignores the label's own way of shortening text.
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingMiddle
+        text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
+        if label.attributedStringValue != text { label.attributedStringValue = text }
+        // The label reports too little for text that may be shortened. It also keeps 2 points free on each side.
+        naturalWidth = min(220, text.size().width.rounded(.up) + 4 + Self.leading + Self.trailing)
+        toolTip = session.location
+        setAccessibilityLabel(session.accessibilityName)
+        setAccessibilitySelected(isSelected)
         needsDisplay = true
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        closeButton.frame = NSRect(x: 6, y: (newSize.height - 16) / 2, width: 16, height: 16)
+        closeButton.frame = NSRect(x: 5, y: (newSize.height - 16) / 2, width: 16, height: 16)
         let height = label.intrinsicContentSize.height
         label.frame = NSRect(
-            x: 26, y: ((newSize.height - height) / 2).rounded(), width: max(0, newSize.width - 52), height: height)
+            x: Self.leading, y: ((newSize.height - height) / 2).rounded(),
+            width: max(0, newSize.width - Self.leading - Self.trailing), height: height)
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard isHovered, !isSelected else { return }
-        NSColor.white.withAlphaComponent(0.06).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 3), xRadius: 6, yRadius: 6).fill()
+        // The close button takes the dot's place under the pointer, so the tab keeps its width.
+        if !isHovered {
+            dotColor.setFill()
+            NSBezierPath(ovalIn: NSRect(x: 10, y: (bounds.height - 6) / 2, width: 6, height: 6)).fill()
+        } else if !isSelected {
+            Theme.panel.setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 0, dy: 4), xRadius: 6, yRadius: 6).fill()
+        }
     }
 
     /// The label would otherwise take clicks meant for the tab.
@@ -192,13 +238,23 @@ private final class TabItemView: NSView {
     override func mouseEntered(with event: NSEvent) { isHovered = true }
     override func mouseExited(with event: NSEvent) { isHovered = false }
 
+    /// The pointer never leaves a tab that closes or is hidden under it.
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if isHovered { isHovered = false }
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        if isHovered { isHovered = false }
+    }
+
     override func mouseDown(with event: NSEvent) {
         mouseDownPoint = event.locationInWindow
     }
 
     override func mouseDragged(with event: NSEvent) {
-        let point = event.locationInWindow
-        guard hypot(point.x - mouseDownPoint.x, point.y - mouseDownPoint.y) > Self.dragDistance else { return }
+        guard TabDrag.isFar(event, from: mouseDownPoint) else { return }
         isHovered = false
         TabDrag.begin(tab, pane: nil, from: self, event: event)
     }
@@ -206,6 +262,11 @@ private final class TabItemView: NSView {
     /// Selecting here, not on mouse down, keeps the current terminals in view as drop targets.
     override func mouseUp(with event: NSEvent) {
         tab.window?.select(tab)
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        tab.window?.select(tab)
+        return true
     }
 
     @objc private func closeTab() {

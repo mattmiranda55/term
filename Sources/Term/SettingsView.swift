@@ -7,6 +7,7 @@ struct SettingsView: View {
         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
 
     @State private var opacity = Preferences.opacity
+    @State private var blurs = Preferences.overlayBlur
     @State private var edge = Preferences.overlayEdge
     @State private var makesRoom = Preferences.makesRoom
     @State private var gap = Preferences.roomGap
@@ -14,19 +15,43 @@ struct SettingsView: View {
     @State private var loginStatus = SMAppService.mainApp.status
     @State private var loginError: String?
     let onOpacityChange: (Double) -> Void
+    let onBlurChange: () -> Void
     let onPlacementChange: () -> Void
     let onGapChange: () -> Void
 
     var body: some View {
+        TabView {
+            SwiftUI.Tab("Appearance", systemImage: "paintpalette") { AppearanceSettings() }
+            SwiftUI.Tab("Overlay", systemImage: "rectangle.topthird.inset.filled") { overlaySettings }
+            SwiftUI.Tab("General", systemImage: "gearshape") { generalSettings }
+        }
+        .padding(.top, 8)
+        .frame(width: 520, height: 640)
+        .onReceive(DistributedNotificationCenter.default().publisher(for: Self.permissionChanged)) { _ in
+            // macOS sends this just before the new value can be read.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { canMoveWindows = OtherWindow.isAllowed }
+        }
+    }
+
+    private var overlaySettings: some View {
         Form {
             Slider(value: $opacity, in: 0...1) {
-                Text("Overlay opacity")
+                Text("Opacity")
             } minimumValueLabel: {
                 Text("Clear")
             } maximumValueLabel: {
                 Text("Solid")
             }
             .onChange(of: opacity) { onOpacityChange(opacity) }
+
+            Toggle(isOn: $blurs) {
+                Text("Blur behind the overlay")
+                Text("Keeps text readable over a busy window. Turn it off if a game slows down.")
+            }
+            .onChange(of: blurs) {
+                Preferences.overlayBlur = blurs
+                onBlurChange()
+            }
 
             Picker("Open from", selection: $edge) {
                 Text("Top").tag(OverlayEdge.top)
@@ -64,6 +89,12 @@ struct SettingsView: View {
                 }
             }
 
+        }
+        .formStyle(.grouped)
+    }
+
+    private var generalSettings: some View {
+        Form {
             Toggle(isOn: Binding(get: { startsAtLogin }, set: setStartsAtLogin)) {
                 Text("Start at login")
                 Text("Term starts in the background, so the overlay shortcut works right away.")
@@ -78,11 +109,6 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 440)
-        .onReceive(DistributedNotificationCenter.default().publisher(for: Self.permissionChanged)) { _ in
-            // macOS sends this just before the new value can be read.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { canMoveWindows = OtherWindow.isAllowed }
-        }
     }
 
     private var startsAtLogin: Bool {

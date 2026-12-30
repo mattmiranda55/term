@@ -1,4 +1,5 @@
 import Foundation
+import TerminalInterface
 
 /// Saved between launches.
 enum Preferences {
@@ -6,7 +7,7 @@ enum Preferences {
 
     static func registerDefaults() {
         store.register(defaults: [
-            "opacity": 0.8, "overlayWidth": 650.0, "overlayHeight": 240.0, "sideWidth": 480.0, "overlayEdge": "top", "makesRoom": false, "roomGap": 8.0,
+            "opacity": 0.8, "overlayWidth": 650.0, "overlayHeight": 240.0, "sideWidth": 480.0, "overlayEdge": "top", "overlayBlur": true, "makesRoom": false, "roomGap": 8.0,
         ])
     }
 
@@ -15,9 +16,39 @@ enum Preferences {
         set { store.set(newValue, forKey: "opacity") }
     }
 
+    static var look: LookOptions {
+        get {
+            let standard = LookOptions()
+            return LookOptions(
+                theme: store.string(forKey: "theme") ?? standard.theme,
+                background: store.string(forKey: "backgroundColor"),
+                text: store.string(forKey: "textColor"),
+                cursor: store.string(forKey: "cursorColor"),
+                fontFamily: store.string(forKey: "fontFamily") ?? standard.fontFamily,
+                fontSize: store.object(forKey: "fontSize") as? Int ?? standard.fontSize,
+                cursorShape: store.string(forKey: "cursorShape").flatMap(TerminalSettings.CursorShape.init)
+                    ?? standard.cursorShape)
+        }
+        set {
+            store.set(newValue.theme, forKey: "theme")
+            // Nil removes the key.
+            store.set(newValue.background, forKey: "backgroundColor")
+            store.set(newValue.text, forKey: "textColor")
+            store.set(newValue.cursor, forKey: "cursorColor")
+            store.set(newValue.fontFamily, forKey: "fontFamily")
+            store.set(newValue.fontSize, forKey: "fontSize")
+            store.set(newValue.cursorShape.rawValue, forKey: "cursorShape")
+        }
+    }
+
     static var overlayEdge: OverlayEdge {
         get { OverlayEdge(rawValue: store.string(forKey: "overlayEdge")!)! }
         set { store.set(newValue.rawValue, forKey: "overlayEdge") }
+    }
+
+    static var overlayBlur: Bool {
+        get { store.bool(forKey: "overlayBlur") }
+        set { store.set(newValue, forKey: "overlayBlur") }
     }
 
     static var makesRoom: Bool {

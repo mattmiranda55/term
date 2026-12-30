@@ -8,16 +8,21 @@ A personal macOS terminal with normal windows, plus an overlay that opens on top
 - libghostty is pinned to `v1.4.0`, because its embedding API is internal and changes between releases.
 - Changes to libghostty live in `patches/` and are applied by `scripts/build-ghostty.sh`. Recheck them when upgrading Ghostty.
 - The overlay opens out of the notch, centered under the menu bar. It never becomes the active app, so the app behind it stays in front.
-- Term is a normal app that keeps running in the background when its windows are closed. The overlay and each window have their own shell.
-- Tabs use our own tab bar, because macOS tabs cannot be dropped onto a terminal to split it. The overlay has no tabs.
+- Term is a normal app that keeps running in the background when its windows are closed. The overlay and each window have their own shells.
+- With the sidebar open, a window lists its sessions there, grouped by machine. With it closed, the same sessions are tabs in the title bar.
+- Tabs use our own tab bar, because macOS tabs cannot be dropped onto a terminal to split it.
+- Sessions are named after their folder. The dot is green at a prompt, yellow while a program runs, and pink on another machine.
+- Cmd+K jumps to any session in any window, or connects to a machine. Cmd+Shift+K clears the terminal.
+- The overlay has its own tabs but no splits. A button turns the selected tab into a window with its shell still running.
 - A tab can be split into terminals side by side or stacked. Tabs and splits can be dragged into each other and between windows. Unfocused splits are dimmed.
 - The sidebar lists SSH profiles. It reads hosts from `~/.ssh/config` and never writes to it. Profiles added in Term are kept in its own settings, without passwords.
 - The sidebar groups logins that share a server address into one machine.
-- The sidebar starts closed. While it is open, the card at the top shows the machine that the focused terminal is on, including when `ssh` was typed by hand.
+- The sidebar starts closed. Sessions move to the machine they are on, including when `ssh` was typed by hand.
 - Connecting types `ssh` into a new local shell, so you are back at a local prompt when the connection ends.
-- Closing a window, tab or split ends its shell. Hiding the overlay does not.
+- Closing a window, tab or split ends its shell. Hiding the overlay does not, and Cmd+W only hides it when one tab is left.
 - Start at login is a setting, off by default. Started that way, Term opens no window.
-- Only the overlay is translucent. It has an opacity slider and stays on top when unfocused. Windows are solid.
+- The default look is plain gray with white text. Settings has 8 themes, custom background, text and cursor colors, the font and its size, and the cursor shape. The colors around the terminal are worked out from the theme.
+- Only the overlay is translucent. It has an opacity slider, blurs what is behind it, and stays on top when unfocused. Windows are solid.
 - Cmd+` opens or focuses the overlay, or hides it when it is already focused.
 - The overlay opens from the top, bottom, left or right of the screen. From the top it drops out of the notch.
 - Make room shrinks the window you are using to fit next to the overlay, with a gap you can change, and puts it back when the overlay hides. It is off by default and needs the Accessibility permission.
