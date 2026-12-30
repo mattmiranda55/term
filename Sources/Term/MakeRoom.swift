@@ -118,21 +118,23 @@ final class MakeRoom {
         apply(slot!, to: window)
     }
 
-    /// Fits the windows again after the overlay was resized. Leaves alone any that the user has moved.
-    func terminalResized(to frame: NSRect) {
-        guard let layout, let firstFrame else { return }
+    /// Fits the windows again after the overlay or the gap was resized. Leaves alone any that the user has moved.
+    func refit(_ newLayout: RoomLayout, terminal frame: NSRect) {
+        guard layout != nil else { return }
+        layout = newLayout
         terminal = frame
-        slot = layout.windowFrame(for: firstFrame, terminal: frame)
+        guard let firstFrame else { return }
+        slot = newLayout.windowFrame(for: firstFrame, terminal: frame)
         for window in members {
-            let expected = changes.first { $0.window.isSame(as: window) }?.applied
-            if case .frame(let current) = window.read(), expected == nil || current.isClose(to: expected!) {
-                apply(slot!, to: window)
-            }
+            guard case .frame(let current) = window.read() else { continue }
+            let change = changes.first { $0.window.isSame(as: window) }
+            if let change, change.isSettled, !current.isClose(to: change.applied) { continue }
+            apply(slot!, to: window)
         }
     }
 
     private func apply(_ target: NSRect, to window: any AdjustableWindow) {
-        guard let layout, case .frame(let current) = window.read(), !current.isClose(to: target) else { return }
+        guard let layout, case .frame(let current) = window.read(), !current.isClose(to: target, within: 0.5) else { return }
         let index = changes.firstIndex { $0.window.isSame(as: window) }
         let original = index.map { changes[$0].original } ?? current
         // Recorded before moving, so that a crash in between can still be undone.

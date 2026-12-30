@@ -45,21 +45,21 @@ final class Overlay: NSObject, NSWindowDelegate {
         }
     }
 
-    func open() {
-        let style = Preferences.makeRoom
-        let movesWindows = style != .off && OtherWindow.isAllowed
+    func open(takingKeyboard: Bool = true) {
+        let edge = Preferences.overlayEdge
+        let movesWindows = Preferences.makesRoom && OtherWindow.isAllowed
         let front = movesWindows ? makeRoom.frontWindow() : nil
         // For a background app, `main` is the screen with the active window.
         let screen = front.flatMap { NSScreen.showing($0.frame) } ?? NSScreen.main!
-        layout = RoomLayout(style: style, screen: screen.frame, usable: screen.usableFrame, anchor: front?.frame)
-        let size = style == .side ? NSSize(width: Preferences.sideWidth, height: 0) : Preferences.overlaySize
+        layout = RoomLayout(
+            edge: edge, gap: Preferences.roomGap, screen: screen.frame, usable: screen.usableFrame,
+            anchor: front?.frame)
         isOpen = true
         panel.ignoresMouseEvents = false
-        panel.setFrame(layout.terminalFrame(for: size), display: true)
-        content.roundedCorners = style == .side
-            ? [.layerMinXMinYCorner, .layerMinXMaxYCorner] : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        panel.setFrame(layout.terminalFrame(for: savedSize), display: true)
+        content.roundedCorners = edge.innerCorners
         panel.orderFrontRegardless()
-        panel.makeKey()
+        if takingKeyboard { panel.makeKey() }
         panel.makeFirstResponder(session!.view)
         content.reveal(true, from: hiddenPart(on: screen))
         guard movesWindows else { return }
@@ -82,15 +82,41 @@ final class Overlay: NSObject, NSWindowDelegate {
         }
     }
 
+    /// Applies a new edge, or make room being turned on or off, to an overlay that is already open.
+    func reopen() {
+        guard isOpen else { return }
+        makeRoom.close()
+        open(takingKeyboard: false)
+    }
+
+    func gapChanged() {
+        guard isOpen else { return }
+        layout.gap = Preferences.roomGap
+        panel.setFrame(layout.terminalFrame(for: savedSize), display: true)
+        makeRoom.refit(layout, terminal: panel.frame)
+    }
+
+    /// The height is not used on the sides, where the overlay is as tall as the screen allows.
+    private var savedSize: NSSize {
+        var size = Preferences.overlaySize
+        if layout.edge.isSide { size.width = Preferences.sideWidth }
+        return size
+    }
+
     /// Puts other apps' windows back right away. Call before Term quits.
     func putWindowsBack() {
         makeRoom.close()
     }
 
-    /// The strip that the overlay grows out of: the notch, or the screen's right edge.
+    /// The strip that the overlay grows out of: the notch, or another edge of the screen.
     private func hiddenPart(on screen: NSScreen) -> NSRect {
         let size = panel.frame.size
-        if layout.style == .side { return NSRect(x: size.width, y: 0, width: 0, height: size.height) }
+        switch layout.edge {
+        case .left: return NSRect(x: 0, y: 0, width: 0, height: size.height)
+        case .right: return NSRect(x: size.width, y: 0, width: 0, height: size.height)
+        case .bottom: return NSRect(x: 0, y: 0, width: size.width, height: 0)
+        case .top: break
+        }
         let width = min(screen.notchWidth, size.width)
         let x = screen.frame.midX - panel.frame.minX - width / 2
         return NSRect(x: min(max(x, 0), size.width - width), y: size.height, width: width, height: 0)
@@ -111,14 +137,26 @@ final class Overlay: NSObject, NSWindowDelegate {
 
     func windowDidEndLiveResize(_ notification: Notification) {
         let size = panel.frame.size
-        if layout.style == .side {
+        if layout.edge.isSide {
             Preferences.sideWidth = size.width
         } else if layout.matchesWindowWidth {
             Preferences.overlaySize.height = size.height
         } else {
             Preferences.overlaySize = size
         }
-        makeRoom.terminalResized(to: panel.frame)
+        makeRoom.refit(layout, terminal: panel.frame)
+    }
+}
+
+extension OverlayEdge {
+    /// The corners away from the edge.
+    fileprivate var innerCorners: CACornerMask {
+        switch self {
+        case .top: [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+        case .bottom: [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        case .left: [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+        case .right: [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+        }
     }
 }
 

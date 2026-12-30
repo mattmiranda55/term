@@ -7,11 +7,15 @@ struct SettingsView: View {
         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
 
     @State private var opacity = Preferences.opacity
-    @State private var makeRoom = Preferences.makeRoom
+    @State private var edge = Preferences.overlayEdge
+    @State private var makesRoom = Preferences.makesRoom
+    @State private var gap = Preferences.roomGap
     @State private var canMoveWindows = OtherWindow.isAllowed
     @State private var loginStatus = SMAppService.mainApp.status
     @State private var loginError: String?
     let onOpacityChange: (Double) -> Void
+    let onPlacementChange: () -> Void
+    let onGapChange: () -> Void
 
     var body: some View {
         Form {
@@ -24,19 +28,37 @@ struct SettingsView: View {
             }
             .onChange(of: opacity) { onOpacityChange(opacity) }
 
-            Picker(selection: $makeRoom) {
-                Text("Off").tag(MakeRoomStyle.off)
-                Text("Below the terminal").tag(MakeRoomStyle.below)
-                Text("Beside the terminal").tag(MakeRoomStyle.side)
-            } label: {
+            Picker("Open from", selection: $edge) {
+                Text("Top").tag(OverlayEdge.top)
+                Text("Bottom").tag(OverlayEdge.bottom)
+                Text("Left").tag(OverlayEdge.left)
+                Text("Right").tag(OverlayEdge.right)
+            }
+            .onChange(of: edge) {
+                Preferences.overlayEdge = edge
+                onPlacementChange()
+            }
+
+            Toggle(isOn: $makesRoom) {
                 Text("Make room")
                 Text("Shrinks the window you are using while the overlay is open, then puts it back.")
             }
-            .onChange(of: makeRoom) {
-                Preferences.makeRoom = makeRoom
-                if makeRoom != .off, !canMoveWindows { OtherWindow.askForPermission() }
+            .onChange(of: makesRoom) {
+                Preferences.makesRoom = makesRoom
+                if makesRoom, !canMoveWindows { OtherWindow.askForPermission() }
+                onPlacementChange()
             }
-            if makeRoom != .off, !canMoveWindows {
+            if makesRoom {
+                LabeledContent("Gap between windows") {
+                    Slider(value: Binding(get: { gap }, set: { gap = $0.rounded() }), in: 0...32)
+                    Text("\(Int(gap)) pt").monospacedDigit().frame(width: 40, alignment: .trailing)
+                }
+                .onChange(of: gap) {
+                    Preferences.roomGap = gap
+                    onGapChange()
+                }
+            }
+            if makesRoom, !canMoveWindows {
                 LabeledContent("Make room needs permission. Allow Term under Accessibility.") {
                     Button("Open System Settings") { NSWorkspace.shared.open(Self.accessibilitySettings) }
                 }
@@ -56,7 +78,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 350)
+        .frame(width: 460, height: 440)
         .onReceive(DistributedNotificationCenter.default().publisher(for: Self.permissionChanged)) { _ in
             // macOS sends this just before the new value can be read.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { canMoveWindows = OtherWindow.isAllowed }

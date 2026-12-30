@@ -5,7 +5,9 @@ enum Preferences {
     private static let store = UserDefaults.standard
 
     static func registerDefaults() {
-        store.register(defaults: ["opacity": 0.8, "overlayWidth": 650.0, "overlayHeight": 240.0, "sideWidth": 480.0, "makeRoom": "off"])
+        store.register(defaults: [
+            "opacity": 0.8, "overlayWidth": 650.0, "overlayHeight": 240.0, "sideWidth": 480.0, "overlayEdge": "top", "makesRoom": false, "roomGap": 8.0,
+        ])
     }
 
     static var opacity: Double {
@@ -13,12 +15,23 @@ enum Preferences {
         set { store.set(newValue, forKey: "opacity") }
     }
 
-    static var makeRoom: MakeRoomStyle {
-        get { MakeRoomStyle(rawValue: store.string(forKey: "makeRoom")!)! }
-        set { store.set(newValue.rawValue, forKey: "makeRoom") }
+    static var overlayEdge: OverlayEdge {
+        get { OverlayEdge(rawValue: store.string(forKey: "overlayEdge")!)! }
+        set { store.set(newValue.rawValue, forKey: "overlayEdge") }
     }
 
-    /// The overlay's width when it opens beside the other window.
+    static var makesRoom: Bool {
+        get { store.bool(forKey: "makesRoom") }
+        set { store.set(newValue, forKey: "makesRoom") }
+    }
+
+    /// The space that make room leaves between the overlay and the other window.
+    static var roomGap: Double {
+        get { store.double(forKey: "roomGap") }
+        set { store.set(newValue, forKey: "roomGap") }
+    }
+
+    /// The overlay's width when it opens from the left or right.
     static var sideWidth: Double {
         get { store.double(forKey: "sideWidth") }
         set { store.set(newValue, forKey: "sideWidth") }

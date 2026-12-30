@@ -152,7 +152,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func makeSettingsView() -> NSViewController {
-        NSHostingController(rootView: SettingsView { [self] in setOpacity($0) })
+        NSHostingController(rootView: SettingsView(
+            onOpacityChange: { [self] in setOpacity($0) },
+            onPlacementChange: { [self] in overlay.reopen() },
+            onGapChange: { [self] in overlay.gapChanged() }))
     }
 
     private func setOpacity(_ opacity: Double) {
