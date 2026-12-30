@@ -68,6 +68,20 @@ final class GhosttySurfaceView: NSView, TerminalSession {
         ghostty_surface_update_config(surface, config)
     }
 
+    func sizeFittingCells(_ size: NSSize) -> NSSize {
+        let current = ghostty_surface_size(surface)
+        let cell = convertFromBacking(
+            NSSize(width: Int(current.cell_width_px), height: Int(current.cell_height_px)))
+        // Rounding up to a whole point keeps the last column and row from being cut off.
+        func fit(_ length: CGFloat, _ cell: CGFloat, _ padding: CGFloat) -> CGFloat {
+            let count = max(1, ((length - 2 * padding) / cell).rounded())
+            return (count * cell + 2 * padding).rounded(.up)
+        }
+        return NSSize(
+            width: fit(size.width, cell.width, terminalPadding.width),
+            height: fit(size.height, cell.height, terminalPadding.height))
+    }
+
     // MARK: Window state
 
     override var acceptsFirstResponder: Bool { true }

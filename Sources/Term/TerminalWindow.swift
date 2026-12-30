@@ -51,6 +51,15 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         window.makeFirstResponder(session.view)
     }
 
+    /// Resizes one column or row at a time while an edge is dragged.
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        guard window.inLiveResize else { return frameSize }
+        // The title bar, plus the tab bar when it is showing.
+        let bars = window.frame.height - session.view.frame.height
+        let fitted = session.sizeFittingCells(NSSize(width: frameSize.width, height: frameSize.height - bars))
+        return NSSize(width: fitted.width, height: fitted.height + bars)
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard let program = session.runningProgram else { return true }
         let alert = NSAlert()

@@ -2,6 +2,8 @@ import Foundation
 import GhosttyKit
 import TerminalInterface
 
+let terminalPadding = NSSize(width: 10, height: 6)
+
 /// The caller frees the returned config.
 func makeGhosttyConfig(_ settings: TerminalSettings) throws -> ghostty_config_t {
     let palette = settings.palette.enumerated().map { "palette = \($0.offset)=\($0.element)" }
@@ -10,8 +12,8 @@ func makeGhosttyConfig(_ settings: TerminalSettings) throws -> ghostty_config_t 
         "font-size = \(settings.fontSize)",
         "background = \(settings.background)",
         "background-opacity = \(settings.backgroundOpacity)",
-        "window-padding-x = 10",
-        "window-padding-y = 6",
+        "window-padding-x = \(Int(terminalPadding.width))",
+        "window-padding-y = \(Int(terminalPadding.height))",
         "foreground = \(settings.foreground)",
         "cursor-color = \(settings.cursor)",
         "cursor-text = \(settings.cursorText)",
