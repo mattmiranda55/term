@@ -38,7 +38,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button!.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: "Term")
         statusItem.menu = makeStatusMenu()
-        newWindow()
+        if !startedAtLogin { newWindow() }
+    }
+
+    /// Only valid while the app is launching.
+    private var startedAtLogin: Bool {
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        return event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
     }
 
     /// Clicking the Dock icon opens a window when there are none. Otherwise macOS brings back the existing ones.
@@ -103,8 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func showSettings() {
         if settingsWindow == nil {
-            let view = SettingsView { [self] in setOpacity($0) }
-            let window = NSPanel(contentViewController: NSHostingController(rootView: view))
+            let window = NSPanel(contentViewController: makeSettingsView())
             window.title = "Term Settings"
             // Like the overlay, this takes the keyboard without making Term the active app.
             window.styleMask = [.titled, .closable, .nonactivatingPanel]
@@ -113,9 +118,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             window.isReleasedWhenClosed = false
             window.center()
             settingsWindow = window
+        } else if !settingsWindow!.isVisible {
+            // Start at login can also be changed in System Settings, so read it again.
+            settingsWindow!.contentViewController = makeSettingsView()
         }
         settingsWindow!.orderFrontRegardless()
         settingsWindow!.makeKey()
+    }
+
+    private func makeSettingsView() -> NSViewController {
+        NSHostingController(rootView: SettingsView { [self] in setOpacity($0) })
     }
 
     private func setOpacity(_ opacity: Double) {
