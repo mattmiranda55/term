@@ -36,17 +36,21 @@ final class Overlay: NSObject, NSWindowDelegate {
         // For a background app, `main` is the screen with the active window.
         let screen = NSScreen.main!
         isOpen = true
+        panel.ignoresMouseEvents = false
         panel.setFrame(frame(for: Preferences.overlaySize, on: screen), display: true)
         content.notchWidth = screen.notchWidth
         panel.orderFrontRegardless()
         panel.makeKey()
         panel.makeFirstResponder(session.view)
-        content.reveal(true) {}
+        content.reveal(true)
     }
 
     func close() {
         isOpen = false
-        content.reveal(false) { [self] in
+        panel.ignoresMouseEvents = true
+        content.reveal(false)
+        // A timer, because a delayed animation would leave an invisible panel holding the keyboard.
+        DispatchQueue.main.asyncAfter(deadline: .now() + OverlayContentView.hideDuration) { [self] in
             if !isOpen { panel.orderOut(nil) }
         }
     }
@@ -82,7 +86,7 @@ private final class OverlayPanel: NSPanel {
             backing: .buffered,
             defer: false)
         level = .floating
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         animationBehavior = .none
@@ -97,6 +101,7 @@ private final class OverlayPanel: NSPanel {
 }
 
 private final class OverlayContentView: NSView {
+    static let hideDuration = 0.14
     private static let cornerRadius: CGFloat = 14
     private let revealMask = CALayer()
     private var isRevealed = false
@@ -136,7 +141,7 @@ private final class OverlayContentView: NSView {
     }
 
     /// Animates a mask instead of the window size, so the shell is not resized on every frame.
-    func reveal(_ shown: Bool, completion: @escaping () -> Void) {
+    func reveal(_ shown: Bool) {
         layoutSubtreeIfNeeded()
         isRevealed = shown
         let hidden = NSRect(x: bounds.midX - notchWidth / 2, y: bounds.maxY, width: notchWidth, height: 0)
@@ -145,9 +150,8 @@ private final class OverlayContentView: NSView {
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         CATransaction.begin()
         CATransaction.setDisableActions(reduceMotion)
-        CATransaction.setAnimationDuration(shown ? 0.22 : 0.14)
+        CATransaction.setAnimationDuration(shown ? 0.22 : Self.hideDuration)
         CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: shown ? .easeOut : .easeIn))
-        CATransaction.setCompletionBlock(completion)
         revealMask.frame = shown ? bounds : hidden
         CATransaction.commit()
     }
