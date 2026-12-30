@@ -48,6 +48,20 @@ final class GhosttySurfaceView: NSView, TerminalSession {
         if let surface { ghostty_surface_free(surface) }
     }
 
+    var runningProgram: String? {
+        let foreground = processInfo(pid_t(ghostty_surface_foreground_pid(surface)))
+        // libghostty starts `login`, which starts the shell. Anything deeper was started from the shell.
+        let isShell = processInfo(pid_t(foreground.pbsi_ppid)).pbsi_ppid == UInt32(getpid())
+        if isShell { return nil }
+        return withUnsafeBytes(of: foreground.pbsi_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+    }
+
+    private func processInfo(_ pid: pid_t) -> proc_bsdshortinfo {
+        var info = proc_bsdshortinfo()
+        proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdshortinfo>.size))
+        return info
+    }
+
     // MARK: Window state
 
     override var acceptsFirstResponder: Bool { true }

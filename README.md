@@ -7,6 +7,7 @@ A personal macOS terminal that opens as an overlay on top of whatever you are us
 - Swift and AppKit, with libghostty as the terminal engine. SwiftTerm is the fallback if benchmarks go badly.
 - libghostty is pinned to `v1.4.0`, because its embedding API is internal and changes between releases.
 - Changes to libghostty live in `patches/` and are applied by `scripts/build-ghostty.sh`. Recheck them when upgrading Ghostty.
+- The overlay opens out of the notch, centered under the menu bar. It never becomes the active app, so the app behind it stays in front.
 - The overlay is the default. It is translucent with an opacity slider, and stays on top when unfocused.
 - Cmd+` focuses the overlay, or hides it when it is already focused.
 - Make room, which shrinks the other window to fit beside the terminal, is an option that is off by default.

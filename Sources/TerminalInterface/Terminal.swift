@@ -3,6 +3,8 @@ import AppKit
 @MainActor
 public protocol TerminalEngine: AnyObject {
     func makeSession() throws -> any TerminalSession
+    /// Updates every open session.
+    func apply(_ settings: TerminalSettings) throws
 }
 
 /// `view` must take keyboard focus and respond to `copy:`, `paste:` and `selectAll:`.
@@ -11,12 +13,16 @@ public protocol TerminalSession: AnyObject {
     var view: NSView { get }
     var onTitleChange: ((String) -> Void)? { get set }
     var onExit: (() -> Void)? { get set }
+    /// The program running in the shell, or nil when the shell is waiting at its prompt.
+    var runningProgram: String? { get }
 }
 
 public struct TerminalSettings {
     public var fontFamily: String
     public var fontSize: Int
     public var background: String
+    /// 0 is fully see-through and 1 is solid. Text is always solid.
+    public var backgroundOpacity: Double
     public var foreground: String
     public var cursor: String
     public var cursorText: String
@@ -28,6 +34,7 @@ public struct TerminalSettings {
         fontFamily: "Paper Mono",
         fontSize: 13,
         background: "#24283b",
+        backgroundOpacity: 0.8,
         foreground: "#bb9af7",
         cursor: "#ff4785",
         cursorText: "#24283b",
