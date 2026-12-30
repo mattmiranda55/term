@@ -1,11 +1,20 @@
 import Foundation
 
+enum TerminalMode: String {
+    case overlay, window
+}
+
 /// Saved between launches.
 enum Preferences {
     private static let store = UserDefaults.standard
 
     static func registerDefaults() {
-        store.register(defaults: ["opacity": 0.8, "overlayWidth": 650.0, "overlayHeight": 240.0])
+        store.register(defaults: ["mode": "overlay", "opacity": 0.8, "overlayWidth": 650.0, "overlayHeight": 240.0])
+    }
+
+    static var mode: TerminalMode {
+        get { TerminalMode(rawValue: store.string(forKey: "mode")!)! }
+        set { store.set(newValue.rawValue, forKey: "mode") }
     }
 
     static var opacity: Double {

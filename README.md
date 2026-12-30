@@ -1,6 +1,6 @@
 # term (working name)
 
-A personal macOS terminal that opens as an overlay on top of whatever you are using.
+A personal macOS terminal that opens as an overlay on top of whatever you are using, or as a normal window.
 
 ## Decisions
 
@@ -9,7 +9,8 @@ A personal macOS terminal that opens as an overlay on top of whatever you are us
 - Changes to libghostty live in `patches/` and are applied by `scripts/build-ghostty.sh`. Recheck them when upgrading Ghostty.
 - The overlay opens out of the notch, centered under the menu bar. It never becomes the active app, so the app behind it stays in front.
 - The overlay is the default. It is translucent with an opacity slider, and stays on top when unfocused.
-- Cmd+` focuses the overlay, or hides it when it is already focused.
+- Cmd+Shift+O moves the running shell between the overlay and a normal window. Term reopens in whichever was used last.
+- Cmd+` opens or focuses the terminal, or hides it when it is already focused.
 - Make room, which shrinks the other window to fit beside the terminal, is an option that is off by default.
 
 ## Prototype steps
