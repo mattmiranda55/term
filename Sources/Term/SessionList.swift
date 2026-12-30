@@ -1,5 +1,6 @@
 import AppKit
 import Observation
+import TerminalInterface
 
 /// One terminal, as the sidebar, the strips of tabs and the jump box show it.
 @MainActor
@@ -24,6 +25,7 @@ struct SessionItem: Identifiable, Equatable {
     /// The whole path or address.
     let location: String
     let state: State
+    let status: ProgramStatus?
     let target: SSHTarget?
     fileprivate let remoteFolder: String?
 
@@ -31,14 +33,60 @@ struct SessionItem: Identifiable, Equatable {
 
     nonisolated static func == (a: SessionItem, b: SessionItem) -> Bool {
         a.pane === b.pane && a.name == b.name && a.detail == b.detail && a.location == b.location
-            && a.state == b.state && a.target == b.target && a.remoteFolder == b.remoteFolder
+            && a.state == b.state && a.status == b.status && a.target == b.target && a.remoteFolder == b.remoteFolder
     }
 
+    /// What the program says it is doing counts for more than that it is running.
+    var color: NSColor { status?.color ?? state.color }
+
     var accessibilityName: String {
-        switch state {
+        if let status { return "\(name), \(status.appName) \(status.label)" }
+        return switch state {
         case .ready: name
         case .running: "\(name), running \(detail)"
         case .remote: "\(name), connected"
+        }
+    }
+}
+
+@MainActor
+extension ProgramStatus {
+    var color: NSColor {
+        switch state {
+        case .idle, .done: Theme.open
+        case .working: Theme.running
+        case .blocked: Theme.attention
+        case .error: Theme.failed
+        }
+    }
+
+    var label: String {
+        switch state {
+        case .idle: "ready"
+        case .working: "working"
+        case .done: "done"
+        case .blocked: "needs you"
+        case .error: "stopped"
+        }
+    }
+
+    /// An idle program is only named, because there is nothing to say about it.
+    var detail: String { state == .idle ? appName : label }
+
+    /// The user has something to do or to look at.
+    var isNews: Bool { state.urgency >= State.done.urgency }
+
+    var appName: String { app == "claude-code" ? "Claude" : app ?? "Program" }
+}
+
+extension ProgramStatus.State {
+    var urgency: Int {
+        switch self {
+        case .idle: 0
+        case .working: 1
+        case .done: 2
+        case .error: 3
+        case .blocked: 4
         }
     }
 }
@@ -68,6 +116,8 @@ final class SessionList {
     private func item(_ pane: PaneView) -> SessionItem {
         let old = items.first { $0.pane === pane }
         let program = pane.session.runningProgram
+        pane.refreshStatus(runningProgram: program)
+        let status = pane.status
         if let target = pane.sshTarget() {
             // Only the title tells where a shell on another machine is, and a running command replaces it.
             let folder = (program == "ssh" ? Self.remoteFolder(in: pane.title) : nil)
@@ -75,16 +125,16 @@ final class SessionList {
             let machine = machineName(target)
             let name = folder.map(Self.lastPart) ?? "~"
             return SessionItem(
-                pane: pane, name: name == "~" ? machine : name, detail: "",
+                pane: pane, name: name == "~" ? machine : name, detail: status?.detail ?? "",
                 location: folder.map { "\(target.address):\($0)" } ?? target.address,
-                state: .remote, target: target, remoteFolder: folder)
+                state: .remote, status: status, target: target, remoteFolder: folder)
         }
         // Some programs, such as sudo, do not let their folder be read. The old one stays until they end.
         let path = pane.session.workingDirectory ?? (old?.target == nil ? old?.location : nil)
         return SessionItem(
             pane: pane, name: path.map(Self.folderName) ?? "Shell",
-            detail: program ?? path.flatMap(Self.gitBranch) ?? "", location: path ?? "",
-            state: program == nil ? .ready : .running, target: nil, remoteFolder: nil)
+            detail: status?.detail ?? program ?? path.flatMap(Self.gitBranch) ?? "", location: path ?? "",
+            state: program == nil ? .ready : .running, status: status, target: nil, remoteFolder: nil)
     }
 
     private static func folderName(_ path: String) -> String {

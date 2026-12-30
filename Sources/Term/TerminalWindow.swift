@@ -262,6 +262,8 @@ final class TerminalWindow: NSObject, NSWindowDelegate, TabHost {
 
     func windowDidBecomeKey(_ notification: Notification) {
         owner.sshProfiles.reloadConfig()
+        // Looking at a terminal can change its status.
+        updateList()
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {

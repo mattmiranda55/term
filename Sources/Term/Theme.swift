@@ -69,7 +69,7 @@ final class Look {
     fileprivate struct Colors {
         let isDark: Bool
         let background, chrome, panel, rowHover, raised, button, buttonHover: NSColor
-        let text, secondaryText, connectedText, open, running: NSColor
+        let text, secondaryText, connectedText, open, running, attention, failed: NSColor
 
         init(_ options: LookOptions) {
             let background = NSColor(hex: options.backgroundInUse)
@@ -90,6 +90,8 @@ final class Look {
             connectedText = NSColor(hex: isDark ? "#ffb3cb" : "#b4235f")
             open = NSColor(hex: isDark ? "#5fd38a" : "#1a7f37")
             running = NSColor(hex: isDark ? "#f0b25a" : "#c27c00")
+            attention = NSColor(hex: isDark ? "#74b3ff" : "#0969da")
+            failed = NSColor(hex: isDark ? "#ff7b72" : "#cf222e")
         }
     }
 }
@@ -112,6 +114,9 @@ enum Theme {
     static var connectedText: NSColor { colors.connectedText }
     static var open: NSColor { colors.open }
     static var running: NSColor { colors.running }
+    /// A program is waiting for the user.
+    static var attention: NSColor { colors.attention }
+    static var failed: NSColor { colors.failed }
 
     /// For the parts that macOS draws, such as menus and alerts.
     static var appearance: NSAppearance { NSAppearance(named: colors.isDark ? .darkAqua : .aqua)! }

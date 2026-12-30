@@ -36,6 +36,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             fatalError("Term could not start: \(error)")
         }
 
+        Alerts.shared.onClick = { [self] id in
+            if let pane = overlay.pane(id) {
+                overlay.show(pane)
+            } else if let pane = windows.pane(id) {
+                windows.show(pane)
+            }
+        }
         Look.shared.onChange = { [self] in lookChanged() }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -77,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationWillTerminate(_ notification: Notification) {
         overlay.putWindowsBack()
+        Alerts.shared.removeAll()
     }
 
     // MARK: Shells

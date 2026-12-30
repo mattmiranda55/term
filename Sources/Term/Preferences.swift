@@ -8,6 +8,7 @@ enum Preferences {
     static func registerDefaults() {
         store.register(defaults: [
             "opacity": 0.8, "overlayWidth": 650.0, "overlayHeight": 240.0, "sideWidth": 480.0, "overlayEdge": "top", "overlayBlur": true, "makesRoom": false, "roomGap": 8.0,
+            "alertsWhenNeeded": true, "alertsWhenDone": false,
         ])
     }
 
@@ -49,6 +50,17 @@ enum Preferences {
     static var overlayBlur: Bool {
         get { store.bool(forKey: "overlayBlur") }
         set { store.set(newValue, forKey: "overlayBlur") }
+    }
+
+    /// Show an alert when a program is waiting for the user or stopped with an error.
+    static var alertsWhenNeeded: Bool {
+        get { store.bool(forKey: "alertsWhenNeeded") }
+        set { store.set(newValue, forKey: "alertsWhenNeeded") }
+    }
+
+    static var alertsWhenDone: Bool {
+        get { store.bool(forKey: "alertsWhenDone") }
+        set { store.set(newValue, forKey: "alertsWhenDone") }
     }
 
     static var makesRoom: Bool {

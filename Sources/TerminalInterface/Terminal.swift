@@ -20,6 +20,8 @@ public protocol TerminalSession: AnyObject {
     var view: NSView { get }
     var onTitleChange: ((String) -> Void)? { get set }
     var onExit: (() -> Void)? { get set }
+    /// Called with what the running program says it is doing, or nil when it takes that back.
+    var onStatusChange: ((ProgramStatus?) -> Void)? { get set }
     /// The program running in the shell, or nil when the shell is waiting at its prompt.
     var runningProgram: String? { get }
     /// The full command line of that program.
@@ -29,6 +31,27 @@ public protocol TerminalSession: AnyObject {
     func apply(_ settings: TerminalSettings) throws
     /// The view size closest to `size` that fits whole columns and rows.
     func sizeFittingCells(_ size: NSSize) -> NSSize
+}
+
+/// What a program, such as Claude Code, says it is doing.
+public struct ProgramStatus: Equatable, Sendable {
+    public enum State: String, Sendable {
+        case idle, working, done, error
+        /// Cannot go on until the user does something.
+        case blocked
+    }
+
+    public var state: State
+    /// A fixed name for the program, such as claude-code.
+    public let app: String?
+    /// One line about what it is doing or waiting for.
+    public let message: String?
+
+    public init(state: State, app: String?, message: String?) {
+        self.state = state
+        self.app = app
+        self.message = message
+    }
 }
 
 public struct TerminalSettings {

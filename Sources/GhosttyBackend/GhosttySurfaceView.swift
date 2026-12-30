@@ -6,6 +6,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
     var view: NSView { self }
     var onTitleChange: ((String) -> Void)?
     var onExit: (() -> Void)?
+    var onStatusChange: ((ProgramStatus?) -> Void)?
 
     private(set) var surface: ghostty_surface_t!
     private var isFirstResponder = false
@@ -207,12 +208,30 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
             NSCursor.setHiddenUntilMouseMoves(action.action.mouse_visibility == GHOSTTY_MOUSE_HIDDEN)
         case GHOSTTY_ACTION_RING_BELL:
             NSSound.beep()
+        case GHOSTTY_ACTION_PROGRAM_STATUS:
+            statusReported(String(cString: action.action.program_status.report))
         case GHOSTTY_ACTION_OPEN_URL:
             openLink(action.action.open_url)
         default:
             return false
         }
         return true
+    }
+
+    /// `report` looks like `state=blocked:app=claude-code:msg=...`, with the message in base64. libghostty checked it.
+    private func statusReported(_ report: String) {
+        var values: [Substring: String] = [:]
+        for pair in report.split(separator: ":") {
+            let parts = pair.split(separator: "=", maxSplits: 1)
+            if parts.count == 2 { values[parts[0]] = String(parts[1]) }
+        }
+        // A report with an id is about one of several things the program is doing, not the program itself.
+        guard values["id"] == nil else { return }
+        // The only other state is `clear`.
+        onStatusChange?(ProgramStatus.State(rawValue: values["state"]!).map {
+            let message = values["msg"].flatMap { Data(base64Encoded: $0) }.map { String(decoding: $0, as: UTF8.self) }
+            return ProgramStatus(state: $0, app: values["app"], message: message)
+        })
     }
 
     private func setCursor(for shape: ghostty_action_mouse_shape_e) {

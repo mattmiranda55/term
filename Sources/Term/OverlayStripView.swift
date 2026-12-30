@@ -42,6 +42,12 @@ private struct OverlayTabPill: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .foregroundStyle(Color(nsColor: textColor))
+                if let status = item.status, status.isNews {
+                    Text(status.label)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color(nsColor: status.color))
+                        .fixedSize()
+                }
             }
             .padding(.leading, 8)
             .padding(.trailing, 11)
@@ -65,7 +71,7 @@ private struct OverlayTabPill: View {
             }
         }
         .onHover { isHovered = $0 }
-        .help(item.location)
+        .help(item.status?.message ?? item.location)
         .accessibilityLabel(item.accessibilityName)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -73,7 +79,7 @@ private struct OverlayTabPill: View {
     /// The close button takes the marker's place under the pointer, so the tab keeps its width.
     private var marker: some View {
         Circle()
-            .fill(Color(nsColor: item.state.color))
+            .fill(Color(nsColor: item.color))
             .frame(width: 6, height: 6)
             .opacity(isHovered ? 0 : 1)
     }

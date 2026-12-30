@@ -1,10 +1,14 @@
 import ServiceManagement
 import SwiftUI
+import UserNotifications
 
 struct SettingsView: View {
     private static let permissionChanged = Notification.Name("com.apple.accessibility.api")
     private static let accessibilitySettings = URL(
         string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+
+    private static let notificationSettings = URL(
+        string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=\(Bundle.main.bundleIdentifier!)")!
 
     @State private var opacity = Preferences.opacity
     @State private var blurs = Preferences.overlayBlur
@@ -14,6 +18,9 @@ struct SettingsView: View {
     @State private var canMoveWindows = OtherWindow.isAllowed
     @State private var loginStatus = SMAppService.mainApp.status
     @State private var loginError: String?
+    @State private var alertsWhenNeeded = Preferences.alertsWhenNeeded
+    @State private var alertsWhenDone = Preferences.alertsWhenDone
+    @State private var alertsAreBlocked = false
     let onOpacityChange: (Double) -> Void
     let onBlurChange: () -> Void
     let onPlacementChange: () -> Void
@@ -95,6 +102,24 @@ struct SettingsView: View {
 
     private var generalSettings: some View {
         Form {
+            Section("Alerts from Claude Code") {
+                Toggle(isOn: $alertsWhenNeeded) {
+                    Text("When it needs you")
+                    Text("For example, to approve a command. You get no alert for a terminal you are looking at.")
+                }
+                .onChange(of: alertsWhenNeeded) { Preferences.alertsWhenNeeded = alertsWhenNeeded }
+                Toggle("When it finishes", isOn: $alertsWhenDone)
+                    .onChange(of: alertsWhenDone) { Preferences.alertsWhenDone = alertsWhenDone }
+                if alertsAreBlocked, alertsWhenNeeded || alertsWhenDone {
+                    LabeledContent("macOS is blocking these. Allow Term under Notifications.") {
+                        Button("Open System Settings") { NSWorkspace.shared.open(Self.notificationSettings) }
+                    }
+                }
+            }
+            .task {
+                let settings = await UNUserNotificationCenter.current().notificationSettings()
+                alertsAreBlocked = settings.authorizationStatus == .denied
+            }
             Toggle(isOn: Binding(get: { startsAtLogin }, set: setStartsAtLogin)) {
                 Text("Start at login")
                 Text("Term starts in the background, so the overlay shortcut works right away.")

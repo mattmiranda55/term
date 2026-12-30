@@ -187,11 +187,18 @@ private final class TabItemView: NSView {
 
     func update(_ session: SessionItem, showsDetail: Bool, isSelected: Bool) {
         self.isSelected = isSelected
-        dotColor = session.state.color
+        // A split that is not focused can be the one that needs the user.
+        let status = tab.urgentStatus
+        let news = status?.isNews == true ? status : nil
+        dotColor = news?.color ?? session.color
         let nameColor = session.state == .remote ? Theme.connectedText : isSelected ? Theme.text : Theme.secondaryText
         let font = NSFont.systemFont(ofSize: 12)
         let text = NSMutableAttributedString(string: session.name, attributes: [.font: font, .foregroundColor: nameColor])
-        if showsDetail, !session.detail.isEmpty {
+        if let news {
+            text.append(NSAttributedString(string: "  \(news.label)", attributes: [
+                .font: NSFont.systemFont(ofSize: 11, weight: .medium), .foregroundColor: news.color,
+            ]))
+        } else if showsDetail, !session.detail.isEmpty {
             text.append(NSAttributedString(string: "  \(session.detail)", attributes: [
                 .font: NSFont.systemFont(ofSize: 11), .foregroundColor: Theme.secondaryText,
             ]))
@@ -203,7 +210,7 @@ private final class TabItemView: NSView {
         if label.attributedStringValue != text { label.attributedStringValue = text }
         // The label reports too little for text that may be shortened. It also keeps 2 points free on each side.
         naturalWidth = min(220, text.size().width.rounded(.up) + 4 + Self.leading + Self.trailing)
-        toolTip = session.location
+        toolTip = news?.message ?? session.location
         setAccessibilityLabel(session.accessibilityName)
         setAccessibilitySelected(isSelected)
         needsDisplay = true

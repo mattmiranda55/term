@@ -9,7 +9,7 @@ final class Overlay: NSObject, NSWindowDelegate, TabHost {
     private let makeRoom = MakeRoom(findWindow: OtherWindow.focused) { Preferences.roomChanges = $0 }
     private var layout: RoomLayout!
     private var isOpen = false
-    private let list: SessionList
+    let list: SessionList
     /// Tells the user about a failure itself and returns nil.
     private let makeSession: () -> (any TerminalSession)?
     private let popOut: (Tab) -> Void
@@ -173,6 +173,14 @@ final class Overlay: NSObject, NSWindowDelegate, TabHost {
         select(tabs[(index(of: selected) + offset + tabs.count) % tabs.count])
     }
 
+    func pane(_ id: UUID) -> PaneView? { panes.first { $0.id == id } }
+
+    /// Opens the overlay on one terminal.
+    func show(_ pane: PaneView) {
+        select(pane.tab!)
+        if isOpen { panel.makeKey() } else { open() }
+    }
+
     func closeSelectedTab() {
         if tabs.count > 1, let selected { confirmClosing(selected) } else { close() }
     }
@@ -250,6 +258,9 @@ final class Overlay: NSObject, NSWindowDelegate, TabHost {
             fatalError("Term could not apply the terminal settings: \(error)")
         }
     }
+
+    /// Looking at a terminal can change its status.
+    func windowDidBecomeKey(_ notification: Notification) { updateStrip() }
 
     // MARK: Resizing
 

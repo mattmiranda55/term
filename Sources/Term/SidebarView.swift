@@ -96,7 +96,7 @@ struct SidebarView: View {
 
     /// The login for a session on another machine, or what a local one is doing.
     private func detail(_ item: SessionItem) -> String {
-        guard let target = item.target else { return item.detail }
+        guard let target = item.target, item.status == nil else { return item.detail }
         if !target.user.isEmpty { return target.user }
         return profiles.machines.lazy.compactMap { $0.login(for: target)?.label }.first ?? ""
     }
@@ -221,24 +221,33 @@ private struct SessionRow: View {
     @State private var isHovered = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(Color(nsColor: item.state.color))
-                .frame(width: 6, height: 6)
-            Text(name)
-                .font(.system(size: 12))
-                .foregroundStyle(Color(nsColor: item.state == .remote ? Theme.connectedText : Theme.text))
-                .layoutPriority(1)
-            Spacer(minLength: 4)
-            Text(detail)
-                .font(.system(size: 11))
-                .foregroundStyle(Color(nsColor: Theme.secondaryText))
-                .opacity(isHovered ? 0 : 1)
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(Color(nsColor: item.color))
+                    .frame(width: 6, height: 6)
+                Text(name)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(nsColor: item.state == .remote ? Theme.connectedText : Theme.text))
+                    .layoutPriority(1)
+                Spacer(minLength: 4)
+                Text(detail)
+                    .font(.system(size: 11, weight: item.status?.isNews == true ? .medium : .regular))
+                    .foregroundStyle(Color(nsColor: item.status?.isNews == true ? item.color : Theme.secondaryText))
+                    .opacity(isHovered ? 0 : 1)
+            }
+            .truncationMode(.middle)
+            if let request {
+                Text(request)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(nsColor: Theme.secondaryText))
+                    .truncationMode(.tail)
+                    .padding(.leading, 14)
+            }
         }
         .lineLimit(1)
-        .truncationMode(.middle)
         .padding(.horizontal, 9)
-        .frame(height: 28)
+        .frame(height: request == nil ? 28 : 44)
         .background(background, in: .rect(cornerRadius: 7))
         .overlay { SessionMouseArea(pane: item.pane, click: show) }
         .overlay(alignment: .trailing) {
@@ -255,12 +264,15 @@ private struct SessionRow: View {
             }
         }
         .onHover { isHovered = $0 }
-        .help(item.location)
+        .help(request ?? item.location)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(item.accessibilityName)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(.default, show)
     }
+
+    /// What the program is waiting for.
+    private var request: String? { item.status?.state == .blocked ? item.status?.message : nil }
 
     private var background: Color {
         if isSelected { return Color(nsColor: Theme.raised) }

@@ -1,4 +1,5 @@
 import AppKit
+import TerminalInterface
 
 enum Direction: Int {
     case left, right, up, down
@@ -7,6 +8,7 @@ enum Direction: Int {
 /// What shows a tab: a window or the overlay.
 @MainActor
 protocol TabHost: AnyObject {
+    var list: SessionList { get }
     func tabChanged(_ tab: Tab)
     /// Takes the tab out. Its shells end unless something else keeps the tab.
     func detach(_ tab: Tab)
@@ -84,6 +86,9 @@ final class Tab {
         host?.tabChanged(self)
         host?.focusTerminal()
     }
+
+    /// The status that most needs the user, from any of the terminals.
+    var urgentStatus: ProgramStatus? { panes.compactMap(\.status).max { $0.state.urgency < $1.state.urgency } }
 
     // MARK: Focus
 

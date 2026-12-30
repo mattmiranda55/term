@@ -49,12 +49,8 @@ final class TerminalWindows {
         let sessions = windows.flatMap(\.list.items).map { item in
             JumpEntry(
                 name: item.name, detail: item.detail,
-                place: item.target.map(sshProfiles.machineName) ?? "This Mac", color: item.state.color
-            ) {
-                guard let window = item.pane.tab?.window else { return }
-                window.window.makeKeyAndOrderFront(nil)
-                window.show(item.pane)
-            }
+                place: item.target.map(sshProfiles.machineName) ?? "This Mac", color: item.color
+            ) { [weak self] in self?.show(item.pane) }
         }
         let logins = sshProfiles.machines.flatMap { machine in
             machine.logins.filter { !sshProfiles.isHidden($0) }.map { login in
@@ -65,6 +61,16 @@ final class TerminalWindows {
             }
         }
         return sessions + logins
+    }
+
+    func pane(_ id: UUID) -> PaneView? { all.lazy.flatMap(\.panes).first { $0.id == id } }
+
+    /// Brings one terminal to the front.
+    func show(_ pane: PaneView) {
+        guard let window = pane.tab?.window else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        window.window.makeKeyAndOrderFront(nil)
+        window.show(pane)
     }
 
     func remove(_ window: TerminalWindow) {

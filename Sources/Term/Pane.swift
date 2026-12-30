@@ -3,7 +3,10 @@ import TerminalInterface
 
 /// One terminal inside a tab.
 final class PaneView: NSView {
+    let id = UUID()
     let session: any TerminalSession
+    /// What the running program says it is doing. Nil when it does not say.
+    private(set) var status: ProgramStatus?
     private(set) var title: String
     private let connectionName: String?
     /// The host picked in the sidebar, until ssh starts or has had long enough to.
@@ -28,6 +31,7 @@ final class PaneView: NSView {
             self.title = titleWithConnection(title)
             if let tab { tab.host?.tabChanged(tab) }
         }
+        session.onStatusChange = { [weak self] in self?.statusChanged(to: $0) }
         session.onExit = { [weak self] in
             if let self { tab?.close(self) }
         }
@@ -35,6 +39,33 @@ final class PaneView: NSView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    isolated deinit {
+        Alerts.shared.remove(id)
+    }
+
+    // MARK: Status
+
+    /// Whether the user is looking at this terminal.
+    private var isInView: Bool { window?.isKeyWindow == true && !isHiddenOrHasHiddenAncestor }
+
+    private func statusChanged(to new: ProgramStatus?) {
+        guard new != status else { return }
+        status = new
+        Alerts.shared.remove(id)
+        guard let tab, let host = tab.host else { return }
+        host.tabChanged(tab)
+        if new != nil { Alerts.shared.askForPermission() }
+        if let status, !isInView, let item = host.list.item(for: self) { Alerts.shared.show(status, for: item) }
+    }
+
+    /// Call before showing the status. Finished work is only news until the user has seen it.
+    func refreshStatus(runningProgram: String?) {
+        // A program that was killed never took its status back.
+        if runningProgram == nil { status = nil }
+        if isInView, status?.state == .done { status!.state = .idle }
+        if isInView || status == nil { Alerts.shared.remove(id) }
     }
 
     /// The host this terminal is on. A host that was just picked counts, so the sidebar does not change twice.
