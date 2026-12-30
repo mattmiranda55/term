@@ -62,6 +62,11 @@ final class GhosttySurfaceView: NSView, TerminalSession {
         return withUnsafeBytes(of: foreground.pbsi_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
     }
 
+    var runningCommand: [String]? {
+        guard runningProgram != nil else { return nil }
+        return processArguments(pid_t(ghostty_surface_foreground_pid(surface)))
+    }
+
     private func processInfo(_ pid: pid_t) -> proc_bsdshortinfo {
         var info = proc_bsdshortinfo()
         proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdshortinfo>.size))

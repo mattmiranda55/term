@@ -13,6 +13,8 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
     private(set) var selected: Tab
     private let content = WindowContentView()
     private var focusObservation: NSKeyValueObservation?
+    private let currentTarget = CurrentSSHTarget()
+    private var targetTimer: Timer?
 
     var panes: [PaneView] { tabs.flatMap(\.panes) }
 
@@ -59,10 +61,10 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
     // MARK: Sidebar
 
     private func addSidebar() {
-        content.sidebar = SidebarHostingView(rootView: SidebarView(profiles: owner.sshProfiles) { [weak self] in
+        content.sidebar = SidebarHostingView(rootView: SidebarView(profiles: owner.sshProfiles, current: currentTarget) { [weak self] in
             self?.connect(to: $0, in: $1)
         })
-        showSidebar(Preferences.showsSidebar)
+        showSidebar(false)
 
         let button = NSButton(
             image: NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Show or Hide Sidebar")!,
@@ -83,15 +85,36 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         }
     }
 
-    /// New windows open the same way.
     @objc func toggleSidebar() {
         showSidebar(!content.showsSidebar)
-        Preferences.showsSidebar = content.showsSidebar
     }
 
     private func showSidebar(_ isShown: Bool) {
         content.showsSidebar = isShown
         window.minSize = NSSize(width: 320 + (isShown ? SidebarView.width : 0), height: 160)
+        updateTargetTimer()
+    }
+
+    /// Nothing announces that ssh started or ended, so this looks once a second, only while the sidebar can be seen.
+    private func updateTargetTimer() {
+        targetTimer?.invalidate()
+        targetTimer = nil
+        guard content.showsSidebar, window.occlusionState.contains(.visible) else { return }
+        updateTarget()
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateTarget() }
+        }
+        timer.tolerance = 0.3
+        RunLoop.main.add(timer, forMode: .common)
+        targetTimer = timer
+    }
+
+    private func updateTarget() {
+        currentTarget.update(selected.focused.session.runningCommand.flatMap(SSHTarget.init))
+    }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        updateTargetTimer()
     }
 
     // MARK: Tabs
@@ -153,6 +176,7 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         if tab === selected {
             window.title = tab.title
             tab.showFocus()
+            if content.showsSidebar { updateTarget() }
         }
         updateTabBar()
     }
@@ -222,6 +246,7 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         window.saveFrame(usingName: Self.savedFrame)
+        targetTimer?.invalidate()
         // AppKit is still using the window until this returns.
         DispatchQueue.main.async { [self] in
             // A shell ends when its view is released, and AppKit can hold on to a closed window.

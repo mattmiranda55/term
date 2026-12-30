@@ -5,18 +5,12 @@ enum Preferences {
     private static let store = UserDefaults.standard
 
     static func registerDefaults() {
-        store.register(defaults: ["opacity": 0.8, "overlayWidth": 650.0, "overlayHeight": 240.0, "showsSidebar": true])
+        store.register(defaults: ["opacity": 0.8, "overlayWidth": 650.0, "overlayHeight": 240.0])
     }
 
     static var opacity: Double {
         get { store.double(forKey: "opacity") }
         set { store.set(newValue, forKey: "opacity") }
-    }
-
-    /// Whether new windows open with the sidebar.
-    static var showsSidebar: Bool {
-        get { store.bool(forKey: "showsSidebar") }
-        set { store.set(newValue, forKey: "showsSidebar") }
     }
 
     static var sshProfiles: [SSHProfile] {

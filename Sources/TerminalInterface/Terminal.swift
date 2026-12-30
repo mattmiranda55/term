@@ -14,6 +14,8 @@ public protocol TerminalSession: AnyObject {
     var onExit: (() -> Void)? { get set }
     /// The program running in the shell, or nil when the shell is waiting at its prompt.
     var runningProgram: String? { get }
+    /// The full command line of that program.
+    var runningCommand: [String]? { get }
     func apply(_ settings: TerminalSettings) throws
     /// The view size closest to `size` that fits whole columns and rows.
     func sizeFittingCells(_ size: NSSize) -> NSSize

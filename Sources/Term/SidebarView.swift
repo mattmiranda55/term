@@ -9,13 +9,23 @@ struct SidebarView: View {
     }
 
     let profiles: SSHProfiles
+    let current: CurrentSSHTarget
     let connect: (SSHConnection, Placement) -> Void
 
     @State private var editing: SSHProfile?
     @State private var deleting: SSHProfile?
     @State private var showsHidden = false
 
-    private var configHosts: [SSHConfigHost] { profiles.visibleConfigHosts(includingHidden: showsHidden) }
+    private var connectedProfile: SSHProfile? { current.value.flatMap(profiles.savedProfile) }
+
+    private var connectedHost: SSHConfigHost? {
+        connectedProfile == nil ? current.value.flatMap(profiles.configHost) : nil
+    }
+
+    /// The connected host is left out, because it is shown at the top instead.
+    private var configHosts: [SSHConfigHost] {
+        profiles.visibleConfigHosts(includingHidden: showsHidden).filter { $0 != connectedHost }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -30,43 +40,27 @@ struct SidebarView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
 
+            if let target = current.value {
+                VStack(alignment: .leading, spacing: 2) {
+                    caption("Connected")
+                    connectedRow(target)
+                }
+                .padding(.horizontal, 4)
+                .padding(.bottom, 8)
+                Divider()
+            }
+
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
-                    ForEach(profiles.saved) { profile in
-                        SidebarRow(name: profile.name, address: profile.address, isDimmed: false) {
-                            connect(profile.connection, .tab)
-                        }
-                        .contextMenu {
-                            connectItems(profile.connection)
-                            Divider()
-                            Button("Edit...") { editing = profile }
-                            Button("Delete...") { deleting = profile }
-                        }
-                    }
+                    ForEach(profiles.saved.filter { $0 != connectedProfile }) { savedRow($0) }
                     if !configHosts.isEmpty {
-                        Text("From SSH config")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.top, 8)
+                        caption("From SSH config").padding(.top, 8)
                     }
-                    ForEach(configHosts) { host in
-                        let isHidden = profiles.hidden.contains(host.alias)
-                        SidebarRow(name: host.alias, address: host.address, isDimmed: isHidden) {
-                            connect(host.connection, .tab)
-                        }
-                        .contextMenu {
-                            connectItems(host.connection)
-                            Divider()
-                            Button(isHidden ? "Show in Sidebar" : "Hide from Sidebar") {
-                                profiles.setHidden(!isHidden, alias: host.alias)
-                            }
-                        }
-                    }
+                    ForEach(configHosts) { configRow($0) }
                     if let error = profiles.configError {
                         Text(error).font(.caption).foregroundStyle(.red).padding(8)
                     }
-                    if profiles.saved.isEmpty, configHosts.isEmpty {
+                    if profiles.saved.isEmpty, configHosts.isEmpty, current.value == nil {
                         Text("No SSH profiles. Press + to add one.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -98,6 +92,49 @@ struct SidebarView: View {
         Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
     }
 
+    private func caption(_ text: String) -> some View {
+        Text(text).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8)
+    }
+
+    @ViewBuilder
+    private func connectedRow(_ target: SSHTarget) -> some View {
+        if let connectedProfile {
+            savedRow(connectedProfile, isConnected: true)
+        } else if let connectedHost {
+            configRow(connectedHost, isConnected: true)
+        } else {
+            SidebarRow(name: target.host, address: target.address, isConnected: true, action: nil)
+        }
+    }
+
+    private func savedRow(_ profile: SSHProfile, isConnected: Bool = false) -> some View {
+        SidebarRow(name: profile.name, address: profile.address, isConnected: isConnected) {
+            connect(profile.connection, .tab)
+        }
+        .contextMenu {
+            connectItems(profile.connection)
+            Divider()
+            Button("Edit...") { editing = profile }
+            Button("Delete...") { deleting = profile }
+        }
+    }
+
+    private func configRow(_ host: SSHConfigHost, isConnected: Bool = false) -> some View {
+        let isHidden = profiles.hidden.contains(host.alias)
+        return SidebarRow(
+            name: host.alias, address: host.address, isConnected: isConnected, isDimmed: isHidden && !isConnected
+        ) {
+            connect(host.connection, .tab)
+        }
+        .contextMenu {
+            connectItems(host.connection)
+            Divider()
+            Button(isHidden ? "Show in Sidebar" : "Hide from Sidebar") {
+                profiles.setHidden(!isHidden, alias: host.alias)
+            }
+        }
+    }
+
     @ViewBuilder
     private func connectItems(_ connection: SSHConnection) -> some View {
         Button("Connect in New Tab") { connect(connection, .tab) }
@@ -108,26 +145,33 @@ struct SidebarView: View {
 private struct SidebarRow: View {
     let name: String
     let address: String
-    let isDimmed: Bool
-    let action: () -> Void
+    var isConnected = false
+    var isDimmed = false
+    /// Nil for a connected host that has no profile.
+    let action: (() -> Void)?
     @State private var isHovered = false
 
     var body: some View {
-        Button(action: action) {
+        Button { action?() } label: {
             VStack(alignment: .leading, spacing: 1) {
                 Text(name).lineLimit(1)
-                Text(address).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                Text(address).font(.caption).foregroundStyle(isConnected ? .primary : .secondary).lineLimit(1).truncationMode(.middle)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(.white.opacity(isHovered ? 0.08 : 0), in: .rect(cornerRadius: 6))
+            .background(background, in: .rect(cornerRadius: 6))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .opacity(isDimmed ? 0.5 : 1)
         .onHover { isHovered = $0 }
-        .help("Connect to \(name) in a new tab")
+        .help(action == nil ? address : "Connect to \(name) in a new tab")
+    }
+
+    private var background: Color {
+        if isConnected { return .accentColor.opacity(isHovered ? 0.65 : 0.5) }
+        return .white.opacity(isHovered ? 0.08 : 0)
     }
 }
 

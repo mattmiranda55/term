@@ -105,6 +105,15 @@ final class SSHProfiles {
         configHosts.filter { !$0.isGitOnly && (includingHidden || !hidden.contains($0.alias)) }
     }
 
+    func savedProfile(for target: SSHTarget) -> SSHProfile? {
+        saved.first(where: target.matches)
+    }
+
+    /// An exact alias wins, because several aliases can share one server. Includes hidden and git-only hosts.
+    func configHost(for target: SSHTarget) -> SSHConfigHost? {
+        configHosts.first { $0.alias == target.host } ?? configHosts.first(where: target.matches)
+    }
+
     /// Picks up edits to ~/.ssh/config. Term never writes to that file.
     func reloadConfig() {
         var hosts: [SSHConfigHost] = []
