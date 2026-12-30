@@ -1,7 +1,7 @@
 import AppKit
 import TerminalInterface
 
-/// A normal terminal window with its own shell. Closing it ends the shell.
+/// A normal terminal window with its own shell. Closing it ends the shell. macOS shows each tab as one of these.
 @MainActor
 final class TerminalWindow: NSObject, NSWindowDelegate {
     private static let savedFrame = "Terminal"
@@ -26,6 +26,7 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         window.appearance = NSAppearance(named: .darkAqua)
         window.contentView = session.view
         window.delegate = self
+        window.tabbingIdentifier = "Terminal"
 
         if let previous {
             let frame = previous.window.frame
@@ -38,6 +39,12 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         session.onExit = { [weak self] in self?.window.close() }
     }
 
+    /// Opens as a tab to the right of the tab showing in `other`.
+    func openAsTab(in other: NSWindow) {
+        other.addTabbedWindow(window, ordered: .above)
+        open()
+    }
+
     func open() {
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
@@ -47,7 +54,7 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard let program = session.runningProgram else { return true }
         let alert = NSAlert()
-        alert.messageText = "Close this window while \(program) is running?"
+        alert.messageText = "Close this terminal while \(program) is running?"
         alert.informativeText = "Closing ends \(program) and the shell."
         alert.addButton(withTitle: "Close")
         alert.addButton(withTitle: "Cancel")

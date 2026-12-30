@@ -9,7 +9,8 @@ A personal macOS terminal with normal windows, plus an overlay that opens on top
 - Changes to libghostty live in `patches/` and are applied by `scripts/build-ghostty.sh`. Recheck them when upgrading Ghostty.
 - The overlay opens out of the notch, centered under the menu bar. It never becomes the active app, so the app behind it stays in front.
 - Term is a normal app that keeps running in the background when its windows are closed. The overlay and each window have their own shell.
-- Closing a window ends its shell. Hiding the overlay does not.
+- Windows use native macOS tabs. Each tab has its own shell. The overlay has no tabs.
+- Closing a window or tab ends its shell. Hiding the overlay does not.
 - Start at login is a setting, off by default. Started that way, Term opens no window.
 - Only the overlay is translucent. It has an opacity slider and stays on top when unfocused. Windows are solid.
 - Cmd+` opens or focuses the overlay, or hides it when it is already focused.

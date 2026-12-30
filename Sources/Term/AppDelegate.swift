@@ -6,7 +6,7 @@ import TerminalInterface
 
 @main
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private static let shared = AppDelegate()
 
     static func main() {
@@ -73,12 +73,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: Shells
 
     @objc private func newWindow() {
-        guard let session = makeSession() else { return }
+        makeWindow()?.open()
+    }
+
+    /// AppKit looks for this method name to show the + button in the tab bar.
+    @objc func newWindowForTab(_ sender: Any?) {
+        guard let current = NSApp.mainWindow else {
+            newWindow()
+            return
+        }
+        makeWindow()?.openAsTab(in: current)
+    }
+
+    @objc private func selectTab(_ item: NSMenuItem) {
+        guard let tabs = NSApp.mainWindow?.tabGroup?.windows, item.tag <= tabs.count else { return }
+        tabs[item.tag - 1].makeKeyAndOrderFront(nil)
+    }
+
+    private func makeWindow() -> TerminalWindow? {
+        guard let session = makeSession() else { return nil }
         let window = TerminalWindow(session: session, previous: windows.last) { [self] closed in
             windows.removeAll { $0 === closed }
         }
         windows.append(window)
-        window.open()
+        return window
     }
 
     @objc private func toggleOverlay() {
@@ -146,6 +164,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: Menus
 
+    /// The overlay has no tabs, so its keys must not change tabs in a window behind it.
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        let tabActions = [#selector(newWindowForTab), #selector(selectTab)]
+        return !(overlay.isFocused && tabActions.contains(item.action!))
+    }
+
     /// In the overlay, Cmd+W only hides it. Its shell keeps running.
     @objc private func closeFrontWindow() {
         if overlay.isFocused {
@@ -173,6 +197,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let shell = NSMenu(title: "Shell")
         shell.addItem(withTitle: "New Window", action: #selector(newWindow), keyEquivalent: "n")
+        shell.addItem(withTitle: "New Tab", action: #selector(newWindowForTab), keyEquivalent: "t")
         shell.addItem(withTitle: "Close", action: #selector(closeFrontWindow), keyEquivalent: "w")
 
         let edit = NSMenu(title: "Edit")
@@ -182,6 +207,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize), keyEquivalent: "m")
+        window.addItem(withTitle: "Show Previous Tab", action: #selector(NSWindow.selectPreviousTab), keyEquivalent: "{")
+        window.addItem(withTitle: "Show Next Tab", action: #selector(NSWindow.selectNextTab), keyEquivalent: "}")
+        for number in 1...9 {
+            let item = window.addItem(withTitle: "Show Tab \(number)", action: #selector(selectTab), keyEquivalent: "\(number)")
+            item.tag = number
+            item.isHidden = true
+            item.allowsKeyEquivalentWhenHidden = true
+        }
 
         let main = NSMenu()
         for submenu in [app, shell, edit, window] {
