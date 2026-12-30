@@ -15,16 +15,38 @@ struct SidebarView: View {
     @State private var editing: SSHProfile?
     @State private var deleting: SSHProfile?
     @State private var showsHidden = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var connectedProfile: SSHProfile? { current.value.flatMap(profiles.savedProfile) }
+    private enum Item: Identifiable, Equatable {
+        case saved(SSHProfile)
+        case config(SSHConfigHost)
+        /// Connected to, but not in either list.
+        case unlisted(SSHTarget)
+        case configCaption
 
-    private var connectedHost: SSHConfigHost? {
-        connectedProfile == nil ? current.value.flatMap(profiles.configHost) : nil
+        var id: String {
+            switch self {
+            case .saved(let profile): "saved \(profile.id)"
+            case .config(let host): "config \(host.alias)"
+            case .unlisted: "unlisted"
+            case .configCaption: "caption"
+            }
+        }
     }
 
-    /// The connected host is left out, because it is shown at the top instead.
-    private var configHosts: [SSHConfigHost] {
-        profiles.visibleConfigHosts(includingHidden: showsHidden).filter { $0 != connectedHost }
+    private var connected: Item? {
+        guard let target = current.value else { return nil }
+        if let profile = profiles.savedProfile(for: target) { return .saved(profile) }
+        if let host = profiles.configHost(for: target) { return .config(host) }
+        return .unlisted(target)
+    }
+
+    /// One flat list with the connected host first, so that a row slides to its new place.
+    private var items: [Item] {
+        let connected = connected
+        let saved = profiles.saved.map(Item.saved).filter { $0 != connected }
+        let hosts = profiles.visibleConfigHosts(includingHidden: showsHidden).map(Item.config).filter { $0 != connected }
+        return (connected.map { [$0] } ?? []) + saved + (hosts.isEmpty ? [] : [.configCaption] + hosts)
     }
 
     var body: some View {
@@ -40,27 +62,13 @@ struct SidebarView: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
 
-            if let target = current.value {
-                VStack(alignment: .leading, spacing: 2) {
-                    caption("Connected")
-                    connectedRow(target)
-                }
-                .padding(.horizontal, 4)
-                .padding(.bottom, 8)
-                Divider()
-            }
-
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 1) {
-                    ForEach(profiles.saved.filter { $0 != connectedProfile }) { savedRow($0) }
-                    if !configHosts.isEmpty {
-                        caption("From SSH config").padding(.top, 8)
-                    }
-                    ForEach(configHosts) { configRow($0) }
+                VStack(alignment: .leading, spacing: 1) {
+                    ForEach(items) { row($0, isConnected: $0 == connected) }
                     if let error = profiles.configError {
                         Text(error).font(.caption).foregroundStyle(.red).padding(8)
                     }
-                    if profiles.saved.isEmpty, configHosts.isEmpty, current.value == nil {
+                    if items.isEmpty {
                         Text("No SSH profiles. Press + to add one.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -74,6 +82,7 @@ struct SidebarView: View {
                     }
                 }
                 .padding(.horizontal, 4)
+                .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: [connected?.id] + items.map(\.id))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -92,22 +101,30 @@ struct SidebarView: View {
         Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
     }
 
-    private func caption(_ text: String) -> some View {
-        Text(text).font(.caption).foregroundStyle(.secondary).padding(.horizontal, 8)
-    }
-
-    @ViewBuilder
-    private func connectedRow(_ target: SSHTarget) -> some View {
-        if let connectedProfile {
-            savedRow(connectedProfile, isConnected: true)
-        } else if let connectedHost {
-            configRow(connectedHost, isConnected: true)
-        } else {
-            SidebarRow(name: target.host, address: target.address, isConnected: true, action: nil)
+    private func row(_ item: Item, isConnected: Bool) -> some View {
+        Group {
+            switch item {
+            case .saved(let profile): savedRow(profile, isConnected: isConnected)
+            case .config(let host): configRow(host, isConnected: isConnected)
+            case .unlisted(let target):
+                SidebarRow(name: target.host, address: target.address, isConnected: isConnected, action: nil)
+            case .configCaption:
+                Text("From SSH config")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 8)
+            }
         }
+        .background(isConnected ? Color(nsColor: .windowBackgroundColor) : .clear)
+        // Keeps the connected host in view while the list scrolls under it.
+        .visualEffect { content, proxy in
+            content.offset(y: isConnected ? max(0, -proxy.frame(in: .scrollView).minY) : 0)
+        }
+        .zIndex(isConnected ? 1 : 0)
     }
 
-    private func savedRow(_ profile: SSHProfile, isConnected: Bool = false) -> some View {
+    private func savedRow(_ profile: SSHProfile, isConnected: Bool) -> some View {
         SidebarRow(name: profile.name, address: profile.address, isConnected: isConnected) {
             connect(profile.connection, .tab)
         }
@@ -119,7 +136,7 @@ struct SidebarView: View {
         }
     }
 
-    private func configRow(_ host: SSHConfigHost, isConnected: Bool = false) -> some View {
+    private func configRow(_ host: SSHConfigHost, isConnected: Bool) -> some View {
         let isHidden = profiles.hidden.contains(host.alias)
         return SidebarRow(
             name: host.alias, address: host.address, isConnected: isConnected, isDimmed: isHidden && !isConnected
@@ -166,6 +183,7 @@ private struct SidebarRow: View {
         .buttonStyle(.plain)
         .opacity(isDimmed ? 0.5 : 1)
         .onHover { isHovered = $0 }
+        .accessibilityValue(isConnected ? "Connected" : "")
         .help(action == nil ? address : "Connect to \(name) in a new tab")
     }
 

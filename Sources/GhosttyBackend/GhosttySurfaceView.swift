@@ -132,13 +132,24 @@ final class GhosttySurfaceView: NSView, TerminalSession {
         viewDidChangeBackingProperties()
     }
 
+    override func viewDidHide() {
+        super.viewDidHide()
+        if window != nil { updateVisibility() }
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        if window != nil { updateVisibility() }
+    }
+
     @objc private func updateFocus() {
         hasFocus = isFirstResponder && window?.isKeyWindow == true
         ghostty_surface_set_focus(surface, hasFocus)
     }
 
     @objc private func updateVisibility() {
-        ghostty_surface_set_occlusion(surface, window!.occlusionState.contains(.visible))
+        let isVisible = window!.occlusionState.contains(.visible) && !isHiddenOrHasHiddenAncestor
+        ghostty_surface_set_occlusion(surface, isVisible)
     }
 
     @objc private func updateDisplay() {

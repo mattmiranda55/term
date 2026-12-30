@@ -48,7 +48,7 @@ final class TerminalWindows {
 
     private func makeTab(_ connection: SSHConnection? = nil) -> Tab? {
         let input = connection.map { $0.command + "\n" }
-        return makeSession(input).map { Tab(PaneView($0, connectionName: connection?.name)) }
+        return makeSession(input).map { Tab(PaneView($0, connection: connection)) }
     }
 
     private func open(_ tab: Tab, frame: NSRect?) {

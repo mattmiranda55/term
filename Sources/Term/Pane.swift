@@ -4,16 +4,20 @@ import TerminalInterface
 /// One terminal inside a tab.
 final class PaneView: NSView {
     let session: any TerminalSession
-    private(set) var title = "Term"
-    /// The SSH profile this terminal was opened with.
+    private(set) var title: String
     private let connectionName: String?
+    /// The host picked in the sidebar, until ssh starts or has had long enough to.
+    private var pendingTarget: SSHTarget?
+    private let pendingUntil = Date.now.addingTimeInterval(3)
     /// Nil while the pane is being moved, and after its shell ends.
     weak var tab: Tab?
     private let handle = PaneHandleView()
 
-    init(_ session: any TerminalSession, connectionName: String?) {
+    init(_ session: any TerminalSession, connection: SSHConnection?) {
         self.session = session
-        self.connectionName = connectionName
+        connectionName = connection?.name
+        pendingTarget = connection?.target
+        title = connection?.name ?? "Term"
         super.init(frame: session.view.frame)
         addSubview(session.view)
         addSubview(handle)
@@ -31,6 +35,13 @@ final class PaneView: NSView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    /// The host this terminal is on. A host that was just picked counts, so the sidebar does not change twice.
+    func sshTarget() -> SSHTarget? {
+        let running = session.runningCommand.flatMap(SSHTarget.init)
+        if running != nil || Date.now > pendingUntil { pendingTarget = nil }
+        return running ?? pendingTarget
     }
 
     /// Names the profile only while ssh is running, because the local shell comes back when it ends.

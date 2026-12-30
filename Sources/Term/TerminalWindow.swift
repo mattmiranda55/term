@@ -45,6 +45,7 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         content.terminalWindow = self
         content.tabBar.terminalWindow = self
         addSidebar()
+        content.add(tab.root)
         content.show(tab.root)
         tabChanged(tab)
         focusObservation = window.observe(\.firstResponder) { [weak self] _, _ in
@@ -110,7 +111,7 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
     }
 
     private func updateTarget() {
-        currentTarget.update(selected.focused.session.runningCommand.flatMap(SSHTarget.init))
+        currentTarget.update(selected.focused.sshTarget())
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
@@ -122,6 +123,7 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
     func insert(_ tab: Tab, at index: Int) {
         tabs.insert(tab, at: index)
         tab.window = self
+        content.add(tab.root)
         select(tab)
     }
 
@@ -161,7 +163,9 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
             window.close()
         } else if tab === selected {
             select(tabs[min(index, tabs.count - 1)])
+            tab.root.removeFromSuperview()
         } else {
+            tab.root.removeFromSuperview()
             updateTabBar()
         }
     }
@@ -176,7 +180,11 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         if tab === selected {
             window.title = tab.title
             tab.showFocus()
-            if content.showsSidebar { updateTarget() }
+            if content.showsSidebar {
+                updateTarget()
+                // The shell sets its title just before it starts ssh, so look again soon.
+                targetTimer?.fireDate = .now.addingTimeInterval(0.15)
+            }
         }
         updateTabBar()
     }
@@ -303,11 +311,18 @@ private final class WindowContentView: NSView {
         fatalError("init(coder:) is not supported")
     }
 
-    func show(_ newRoot: PaneRootView) {
-        if root?.superview === self { root!.removeFromSuperview() }
-        root = newRoot
-        layoutContent()
+    /// Adds a tab's terminals without showing them.
+    func add(_ newRoot: PaneRootView) {
+        newRoot.isHidden = true
+        newRoot.frame = terminalFrame
         addSubview(newRoot, positioned: .below, relativeTo: dropHighlight)
+    }
+
+    func show(_ newRoot: PaneRootView) {
+        newRoot.frame = terminalFrame
+        newRoot.isHidden = false
+        if root !== newRoot, root?.superview === self { root!.isHidden = true }
+        root = newRoot
     }
 
     /// A single tab needs no bar. One still appears during a drag, over the terminal, so a tab can be dropped on it.
@@ -325,14 +340,30 @@ private final class WindowContentView: NSView {
         layoutContent()
     }
 
+    override func viewDidEndLiveResize() {
+        super.viewDidEndLiveResize()
+        layoutHiddenTabs()
+    }
+
+    private var left: CGFloat { showsSidebar ? SidebarView.width : 0 }
+    private var width: CGFloat { max(1, bounds.width - left) }
+
+    private var terminalFrame: NSRect {
+        NSRect(x: left, y: 0, width: width, height: bounds.height - (reservesTabBar ? TabBarView.height : 0))
+    }
+
+    /// Hidden tabs keep up with size changes, so their text does not rewrap when they are shown.
+    /// They wait for the end of a window drag, because every step would redraw every shell.
     private func layoutContent() {
         let barHeight = TabBarView.height
-        let left = showsSidebar ? SidebarView.width : 0
-        let width = max(1, bounds.width - left)
         sidebar?.frame = NSRect(x: 0, y: 0, width: SidebarView.width, height: bounds.height)
         tabBar.frame = NSRect(x: left, y: bounds.height - barHeight, width: width, height: barHeight)
-        root?.frame = NSRect(
-            x: left, y: 0, width: width, height: bounds.height - (reservesTabBar ? barHeight : 0))
+        root?.frame = terminalFrame
+        if !inLiveResize { layoutHiddenTabs() }
+    }
+
+    private func layoutHiddenTabs() {
+        for case let hidden as PaneRootView in subviews where hidden !== root { hidden.frame = terminalFrame }
     }
 
     // MARK: Drops

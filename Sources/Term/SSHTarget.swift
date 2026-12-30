@@ -10,6 +10,12 @@ struct SSHTarget: Equatable {
 
     var address: String { user.isEmpty ? host : "\(user)@\(host)" }
 
+    init(host: String, user: String, port: String) {
+        self.host = host
+        self.user = user
+        self.port = port
+    }
+
     /// Nil when the command is not ssh, or has no destination.
     init?(command: [String]) {
         guard let program = command.first, program.split(separator: "/").last == "ssh" else { return nil }

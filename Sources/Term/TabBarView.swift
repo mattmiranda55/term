@@ -6,12 +6,21 @@ final class TabBarView: NSView {
     private static let addButtonWidth: CGFloat = 30
 
     weak var terminalWindow: TerminalWindow?
+    private static let animationDuration = 0.18
+
     private var items: [TabItemView] = []
+    private weak var selectedTab: Tab?
+    private let selection = NSBox()
     private let addButton = NSButton()
     private let insertionLine = NSBox()
 
     init() {
         super.init(frame: .zero)
+        selection.boxType = .custom
+        selection.borderWidth = 0
+        selection.cornerRadius = 6
+        selection.fillColor = NSColor.white.withAlphaComponent(0.14)
+        addSubview(selection)
         addButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "New Tab")
         addButton.isBordered = false
         addButton.toolTip = "New Tab"
@@ -33,26 +42,38 @@ final class TabBarView: NSView {
     /// Reuses the views of tabs that are still here, so a title change cannot interrupt a click.
     func update(_ tabs: [Tab], selected: Tab) {
         let old = items
+        let isMoved = old.map { ObjectIdentifier($0.tab) } != tabs.map { ObjectIdentifier($0) }
+            || selectedTab !== selected
+        selectedTab = selected
         items = tabs.map { tab in old.first { $0.tab === tab } ?? TabItemView(tab) }
         for item in old where !items.contains(item) { item.removeFromSuperview() }
         for item in items {
             if item.superview == nil { addSubview(item, positioned: .below, relativeTo: insertionLine) }
             item.update(isSelected: item.tab === selected)
         }
-        layoutItems()
+        // A title change must not cut off a move that is still running.
+        if isMoved { layoutItems(animated: !isHidden) }
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        layoutItems()
+        layoutItems(animated: false)
     }
 
-    private func layoutItems() {
+    private func layoutItems(animated: Bool) {
         addButton.frame = NSRect(
             x: bounds.width - Self.addButtonWidth, y: 0, width: Self.addButtonWidth, height: bounds.height)
         let width = itemWidth
-        for (index, item) in items.enumerated() {
-            item.frame = NSRect(x: CGFloat(index) * width, y: 0, width: width, height: bounds.height)
+        let isAnimated = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        NSAnimationContext.runAnimationGroup { context in
+            // Going through the animator with no duration also stops a move that is still running.
+            context.duration = isAnimated ? Self.animationDuration : 0
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            for (index, item) in items.enumerated() {
+                let frame = NSRect(x: CGFloat(index) * width, y: 0, width: width, height: bounds.height)
+                if item.frame.isEmpty { item.frame = frame } else { item.animator().frame = frame }
+                if item.tab === selectedTab { selection.animator().frame = frame.insetBy(dx: 2, dy: 3) }
+            }
         }
     }
 
@@ -159,8 +180,8 @@ private final class TabItemView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard isSelected || isHovered else { return }
-        NSColor.white.withAlphaComponent(isSelected ? 0.14 : 0.06).setFill()
+        guard isHovered, !isSelected else { return }
+        NSColor.white.withAlphaComponent(0.06).setFill()
         NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 3), xRadius: 6, yRadius: 6).fill()
     }
 

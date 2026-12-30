@@ -6,6 +6,7 @@ struct SSHConnection {
     let name: String
     /// Typed into a new shell, so that a failed or closed connection leaves you at a local prompt.
     let command: String
+    let target: SSHTarget
 }
 
 /// A profile added in Term. Passwords are not stored. ssh asks for them in the terminal.
@@ -20,7 +21,9 @@ struct SSHProfile: Codable, Identifiable, Equatable {
 
     var connection: SSHConnection {
         let options = port.isEmpty ? "" : "-p \(port) "
-        return SSHConnection(name: name, command: "ssh \(options)\(address)")
+        return SSHConnection(
+            name: name, command: "ssh \(options)\(address)",
+            target: SSHTarget(host: host, user: user, port: port))
     }
 
     /// These go into a shell command, so anything outside this set is refused.
@@ -60,7 +63,9 @@ struct SSHConfigHost: Identifiable, Equatable {
     var connection: SSHConnection {
         let quoted = "'" + alias.replacingOccurrences(of: "'", with: "'\\''") + "'"
         let isPlain = alias.wholeMatch(of: #/[A-Za-z0-9_][A-Za-z0-9._-]*/#) != nil
-        return SSHConnection(name: alias, command: isPlain ? "ssh \(alias)" : "ssh -- \(quoted)")
+        return SSHConnection(
+            name: alias, command: isPlain ? "ssh \(alias)" : "ssh -- \(quoted)",
+            target: SSHTarget(host: alias, user: "", port: ""))
     }
 
     /// Reads Host, HostName and User. Skips patterns such as `*`, and does not follow Include.
