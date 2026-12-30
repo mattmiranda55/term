@@ -28,7 +28,7 @@ A personal macOS terminal with normal windows, plus an overlay that opens on top
 3. Overlay, shortcut and opacity
 4. Make room for one window
 5. App switching and edge cases for make room
-6. Benchmarks against iTerm2
+6. Benchmarks against iTerm2. The steps are in [benchmarks/README.md](benchmarks/README.md).
 
 ## Build
 
