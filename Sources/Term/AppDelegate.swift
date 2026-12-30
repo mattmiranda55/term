@@ -6,7 +6,7 @@ import TerminalInterface
 
 @main
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let shared = AppDelegate()
 
     static func main() {
@@ -16,9 +16,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private var settings = TerminalSettings.tokyoNight
     private var engine: (any TerminalEngine)!
-    private var session: (any TerminalSession)!
     private var overlay: Overlay!
-    private var window: TerminalWindow!
+    private var windows: [TerminalWindow] = []
     private var hotKey: HotKey!
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
@@ -31,9 +30,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         do {
             engine = try GhosttyEngine(settings: settings)
             overlay = Overlay()
-            window = TerminalWindow()
-            try startSession()
-            hotKey = try HotKey(keyCode: kVK_ANSI_Grave, modifiers: cmdKey) { [self] in place.toggle() }
+            hotKey = try HotKey(keyCode: kVK_ANSI_Grave, modifiers: cmdKey) { [self] in toggleOverlay() }
         } catch {
             fatalError("Term could not start: \(error)")
         }
@@ -41,46 +38,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         statusItem.button!.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: "Term")
         statusItem.menu = makeStatusMenu()
-        place.open()
+        newWindow()
     }
 
-    /// Clicking the Dock icon, or opening Term again, shows the terminal.
+    /// Clicking the Dock icon opens a window when there are none. Otherwise macOS brings back the existing ones.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        place.open()
-        return false
+        if windows.isEmpty { newWindow() }
+        return !windows.isEmpty
     }
 
-    /// Where the terminal is now.
-    private var place: any TerminalPlace {
-        switch Preferences.mode {
-        case .overlay: overlay
-        case .window: window
-        }
-    }
-
-    private func startSession() throws {
-        session = try engine.makeSession()
-        session.onTitleChange = { [self] in window.title = $0 }
-        session.onExit = { [self] in
-            place.close()
-            do {
-                try startSession()
-            } catch {
-                fatalError("Term could not start a new shell: \(error)")
-            }
-        }
-        place.terminal = session.view
+    /// Term keeps running so that the overlay shortcut still works.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        false
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let program = session.runningProgram else { return .terminateNow }
+        let sessions = windows.map(\.session) + [overlay.session].compactMap { $0 }
+        let programs = sessions.compactMap(\.runningProgram)
+        if programs.isEmpty { return .terminateNow }
+        let names = programs.formatted()
         let alert = NSAlert()
-        alert.messageText = "Quit Term while \(program) is running?"
-        alert.informativeText = "Quitting ends \(program) and closes the shell."
+        alert.messageText = "Quit Term while \(names) \(programs.count == 1 ? "is" : "are") running?"
+        alert.informativeText = "Quitting ends \(names) and closes every shell."
         alert.addButton(withTitle: "Quit")
         alert.addButton(withTitle: "Cancel")
         NSApp.activate()
         return alert.runModal() == .alertFirstButtonReturn ? .terminateNow : .terminateCancel
+    }
+
+    // MARK: Shells
+
+    @objc private func newWindow() {
+        guard let session = makeSession() else { return }
+        let window = TerminalWindow(session: session, previous: windows.last) { [self] closed in
+            windows.removeAll { $0 === closed }
+        }
+        windows.append(window)
+        window.open()
+    }
+
+    @objc private func toggleOverlay() {
+        if overlay.session == nil {
+            guard let session = makeSession() else { return }
+            overlay.session = session
+        }
+        overlay.toggle()
+    }
+
+    /// Shows an alert and returns nil on failure, because other shells may still be running.
+    private func makeSession() -> (any TerminalSession)? {
+        do {
+            return try engine.makeSession()
+        } catch {
+            let alert = NSAlert()
+            alert.messageText = "Term could not open a new shell"
+            alert.informativeText = "\(error)"
+            NSApp.activate()
+            alert.runModal()
+            return nil
+        }
     }
 
     // MARK: Settings
@@ -114,38 +130,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: Menus
 
-    @objc private func toggleTerminal() {
-        place.toggle()
-    }
-
-    /// Moves the running shell between the overlay and the window.
-    @objc private func switchMode() {
-        place.terminal = nil
-        Preferences.mode = Preferences.mode == .overlay ? .window : .overlay
-        place.terminal = session.view
-        place.open()
-    }
-
-    func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.action == #selector(switchMode) {
-            item.title = Preferences.mode == .overlay ? "Move to Window" : "Move to Overlay"
-        }
-        return true
-    }
-
-    /// Cmd+W hides the terminal so that it cannot end the shell by accident.
+    /// In the overlay, Cmd+W only hides it. Its shell keeps running.
     @objc private func closeFrontWindow() {
-        if let settingsWindow, settingsWindow.isKeyWindow {
-            settingsWindow.close()
+        if overlay.isFocused {
+            overlay.close()
         } else {
-            place.close()
+            NSApp.keyWindow?.performClose(nil)
         }
     }
 
     private func makeStatusMenu() -> NSMenu {
         let menu = NSMenu()
-        menu.addItem(withTitle: "Show or Hide Terminal", action: #selector(toggleTerminal), keyEquivalent: "")
-        menu.addItem(withTitle: "Move to Window", action: #selector(switchMode), keyEquivalent: "")
+        menu.addItem(withTitle: "New Window", action: #selector(newWindow), keyEquivalent: "")
+        menu.addItem(withTitle: "Show or Hide Overlay", action: #selector(toggleOverlay), keyEquivalent: "")
         menu.addItem(withTitle: "Settings...", action: #selector(showSettings), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Term", action: #selector(NSApplication.terminate), keyEquivalent: "")
@@ -155,9 +152,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func makeMainMenu() -> NSMenu {
         let app = NSMenu()
         app.addItem(withTitle: "Settings...", action: #selector(showSettings), keyEquivalent: ",")
-        app.addItem(withTitle: "Move to Window", action: #selector(switchMode), keyEquivalent: "O")
-        app.addItem(withTitle: "Close", action: #selector(closeFrontWindow), keyEquivalent: "w")
+        app.addItem(withTitle: "Hide Term", action: #selector(NSApplication.hide), keyEquivalent: "h")
         app.addItem(withTitle: "Quit Term", action: #selector(NSApplication.terminate), keyEquivalent: "q")
+
+        let shell = NSMenu(title: "Shell")
+        shell.addItem(withTitle: "New Window", action: #selector(newWindow), keyEquivalent: "n")
+        shell.addItem(withTitle: "Close", action: #selector(closeFrontWindow), keyEquivalent: "w")
 
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
@@ -168,7 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize), keyEquivalent: "m")
 
         let main = NSMenu()
-        for submenu in [app, edit, window] {
+        for submenu in [app, shell, edit, window] {
             let item = NSMenuItem()
             item.submenu = submenu
             main.addItem(item)

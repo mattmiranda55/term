@@ -1,24 +1,25 @@
 import AppKit
+import TerminalInterface
 
 /// The terminal panel that opens out of the notch.
 @MainActor
-final class Overlay: NSObject, TerminalPlace, NSWindowDelegate {
+final class Overlay: NSObject, NSWindowDelegate {
     private let panel = OverlayPanel()
     private let content = OverlayContentView()
     private var isOpen = false
 
-    var terminal: NSView? {
-        get { content.terminal }
-        set {
-            content.terminal = newValue
-            if newValue == nil {
-                isOpen = false
-                panel.orderOut(nil)
-            } else if isOpen {
-                panel.makeFirstResponder(newValue)
+    /// Nil until the overlay is first opened, and again after its shell exits.
+    var session: (any TerminalSession)? {
+        didSet {
+            content.terminal = session?.view
+            session?.onExit = { [weak self] in
+                self?.close()
+                self?.session = nil
             }
         }
     }
+
+    var isFocused: Bool { panel.isKeyWindow }
 
     override init() {
         super.init()
@@ -26,6 +27,7 @@ final class Overlay: NSObject, TerminalPlace, NSWindowDelegate {
         panel.delegate = self
     }
 
+    /// Opens the overlay, focuses it if another window has the keyboard, or hides it.
     func toggle() {
         if !isOpen {
             open()
@@ -40,14 +42,12 @@ final class Overlay: NSObject, TerminalPlace, NSWindowDelegate {
         // For a background app, `main` is the screen with the active window.
         let screen = NSScreen.main!
         isOpen = true
-        NSApp.setActivationPolicy(.accessory)
-        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         panel.ignoresMouseEvents = false
         panel.setFrame(frame(for: Preferences.overlaySize, on: screen), display: true)
         content.notchWidth = screen.notchWidth
         panel.orderFrontRegardless()
         panel.makeKey()
-        panel.makeFirstResponder(terminal)
+        panel.makeFirstResponder(session!.view)
         content.reveal(true)
     }
 
@@ -57,10 +57,7 @@ final class Overlay: NSObject, TerminalPlace, NSWindowDelegate {
         content.reveal(false)
         // A timer, because a delayed animation would leave an invisible panel holding the keyboard.
         DispatchQueue.main.asyncAfter(deadline: .now() + OverlayContentView.hideDuration) { [self] in
-            guard !isOpen, panel.isVisible else { return }
-            panel.orderOut(nil)
-            // Term is still the active app right after the terminal moves here from a window.
-            if NSApp.isActive { NSApp.hide(nil) }
+            if !isOpen { panel.orderOut(nil) }
         }
     }
 
@@ -97,6 +94,8 @@ private final class OverlayPanel: NSPanel {
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         hidesOnDeactivate = false
+        // Opening the overlay while Term is hidden must not bring back its windows.
+        canHide = false
         isReleasedWhenClosed = false
         animationBehavior = .none
         minSize = NSSize(width: 320, height: 120)

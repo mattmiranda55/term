@@ -1,36 +1,19 @@
 import AppKit
+import TerminalInterface
 
-/// Somewhere the terminal can be shown. Only one place holds it at a time.
+/// A normal terminal window with its own shell. Closing it ends the shell.
 @MainActor
-protocol TerminalPlace: AnyObject {
-    /// Setting this to nil also hides the place.
-    var terminal: NSView? { get set }
-    func open()
-    func close()
-    /// Opens the terminal, focuses it if something else has the keyboard, or hides it.
-    func toggle()
-}
+final class TerminalWindow: NSObject, NSWindowDelegate {
+    private static let savedFrame = "Terminal"
 
-/// The terminal in a normal window, with a Dock icon and a menu bar.
-@MainActor
-final class TerminalWindow: NSObject, TerminalPlace, NSWindowDelegate {
+    let session: any TerminalSession
     private let window: NSWindow
-    private let content = WindowContentView()
+    private let onClose: (TerminalWindow) -> Void
 
-    var terminal: NSView? {
-        get { content.terminal }
-        set {
-            content.terminal = newValue
-            if newValue == nil { window.orderOut(nil) }
-        }
-    }
-
-    var title: String {
-        get { window.title }
-        set { window.title = newValue }
-    }
-
-    override init() {
+    /// Opens at the last saved size and position, or offset from `previous`.
+    init(session: any TerminalSession, previous: TerminalWindow?, onClose: @escaping (TerminalWindow) -> Void) {
+        self.session = session
+        self.onClose = onClose
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 500),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -44,57 +27,61 @@ final class TerminalWindow: NSObject, TerminalPlace, NSWindowDelegate {
         window.appearance = NSAppearance(named: .darkAqua)
         window.isOpaque = false
         window.backgroundColor = .clickableClear
-        window.contentView = content
+        window.contentView = WindowContentView(terminal: session.view)
         window.delegate = self
-        window.center()
-        window.setFrameAutosaveName("Terminal")
+
+        if let previous {
+            let frame = previous.window.frame
+            window.setFrame(frame.offsetBy(dx: 24, dy: -24), display: false)
+        } else if !window.setFrameUsingName(Self.savedFrame) {
+            window.center()
+        }
+
+        session.onTitleChange = { [weak self] in self?.window.title = $0 }
+        session.onExit = { [weak self] in self?.window.close() }
     }
 
     func open() {
-        NSApp.setActivationPolicy(.regular)
-        NSApp.unhide(nil)
         NSApp.activate(ignoringOtherApps: true)
-        if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(terminal)
+        window.makeFirstResponder(session.view)
     }
 
-    /// Hiding the app hands the keyboard back to the previous one.
-    func close() {
-        NSApp.hide(nil)
-    }
-
-    func toggle() {
-        if NSApp.isActive && window.isKeyWindow {
-            close()
-        } else {
-            open()
-        }
-    }
-
-    /// The close button hides the window so that it cannot end the shell by accident.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        close()
+        guard let program = session.runningProgram else { return true }
+        let alert = NSAlert()
+        alert.messageText = "Close this window while \(program) is running?"
+        alert.informativeText = "Closing ends \(program) and the shell."
+        alert.addButton(withTitle: "Close")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            if response == .alertFirstButtonReturn { self?.window.close() }
+        }
         return false
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        window.saveFrame(usingName: Self.savedFrame)
+        // AppKit is still using the window until this returns.
+        DispatchQueue.main.async { [self] in
+            // The shell ends when its view is released, and AppKit can hold on to a closed window.
+            window.contentView = nil
+            onClose(self)
+        }
     }
 }
 
 private final class WindowContentView: NSView {
+    private let terminal: NSView
     private let titleBar = NSBox()
 
-    var terminal: NSView? {
-        didSet {
-            oldValue?.removeFromSuperview()
-            if let terminal { addSubview(terminal) }
-            needsLayout = true
-        }
-    }
-
-    init() {
+    init(terminal: NSView) {
+        self.terminal = terminal
         super.init(frame: .zero)
         titleBar.boxType = .custom
         titleBar.borderWidth = 0
         titleBar.fillColor = .windowBackgroundColor
+        addSubview(terminal)
         addSubview(titleBar)
     }
 
@@ -105,7 +92,7 @@ private final class WindowContentView: NSView {
     override func layout() {
         super.layout()
         let below = window!.contentLayoutRect
-        terminal?.frame = below
+        terminal.frame = below
         titleBar.frame = NSRect(x: 0, y: below.maxY, width: bounds.width, height: bounds.maxY - below.maxY)
     }
 }
