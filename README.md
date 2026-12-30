@@ -11,7 +11,7 @@ A personal macOS terminal with normal windows, plus an overlay that opens on top
 - Term is a normal app that keeps running in the background when its windows are closed. The overlay and each window have their own shell.
 - Closing a window ends its shell. Hiding the overlay does not.
 - Start at login is a setting, off by default. Started that way, Term opens no window.
-- The overlay is translucent with an opacity slider, and stays on top when unfocused.
+- Only the overlay is translucent. It has an opacity slider and stays on top when unfocused. Windows are solid.
 - Cmd+` opens or focuses the overlay, or hides it when it is already focused.
 - Make room, which shrinks the other window to fit beside the terminal, is an option that is off by default.
 

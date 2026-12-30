@@ -14,7 +14,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApplication.shared.run()
     }
 
-    private var settings = TerminalSettings.tokyoNight
     private var engine: (any TerminalEngine)!
     private var overlay: Overlay!
     private var windows: [TerminalWindow] = []
@@ -24,11 +23,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Preferences.registerDefaults()
-        settings.backgroundOpacity = Preferences.opacity
         NSApp.mainMenu = makeMainMenu()
 
         do {
-            engine = try GhosttyEngine(settings: settings)
+            engine = try GhosttyEngine(settings: .tokyoNight)
             overlay = Overlay()
             hotKey = try HotKey(keyCode: kVK_ANSI_Grave, modifiers: cmdKey) { [self] in toggleOverlay() }
         } catch {
@@ -87,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if overlay.session == nil {
             guard let session = makeSession() else { return }
             overlay.session = session
+            applyOverlayOpacity()
         }
         overlay.toggle()
     }
@@ -132,9 +131,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setOpacity(_ opacity: Double) {
         Preferences.opacity = opacity
-        settings.backgroundOpacity = opacity
+        applyOverlayOpacity()
+    }
+
+    private func applyOverlayOpacity() {
+        var settings = TerminalSettings.tokyoNight
+        settings.backgroundOpacity = Preferences.opacity
         do {
-            try engine.apply(settings)
+            try overlay.session?.apply(settings)
         } catch {
             fatalError("Term could not apply the opacity: \(error)")
         }

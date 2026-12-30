@@ -100,7 +100,8 @@ private final class OverlayPanel: NSPanel {
         animationBehavior = .none
         minSize = NSSize(width: 320, height: 120)
         isOpaque = false
-        backgroundColor = .clickableClear
+        // Clicks fall through a fully clear window.
+        backgroundColor = NSColor.white.withAlphaComponent(0.001)
         hasShadow = false
     }
 

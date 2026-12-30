@@ -16,18 +16,15 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         self.onClose = onClose
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 500),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false)
         super.init()
         window.title = "Term"
         window.isReleasedWhenClosed = false
         window.minSize = NSSize(width: 320, height: 160)
-        window.titlebarAppearsTransparent = true
         window.appearance = NSAppearance(named: .darkAqua)
-        window.isOpaque = false
-        window.backgroundColor = .clickableClear
-        window.contentView = WindowContentView(terminal: session.view)
+        window.contentView = session.view
         window.delegate = self
 
         if let previous {
@@ -69,35 +66,4 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
             onClose(self)
         }
     }
-}
-
-private final class WindowContentView: NSView {
-    private let terminal: NSView
-    private let titleBar = NSBox()
-
-    init(terminal: NSView) {
-        self.terminal = terminal
-        super.init(frame: .zero)
-        titleBar.boxType = .custom
-        titleBar.borderWidth = 0
-        titleBar.fillColor = .windowBackgroundColor
-        addSubview(terminal)
-        addSubview(titleBar)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) is not supported")
-    }
-
-    override func layout() {
-        super.layout()
-        let below = window!.contentLayoutRect
-        terminal.frame = below
-        titleBar.frame = NSRect(x: 0, y: below.maxY, width: bounds.width, height: bounds.maxY - below.maxY)
-    }
-}
-
-extension NSColor {
-    /// Clicks fall through a fully clear window.
-    static let clickableClear = NSColor.white.withAlphaComponent(0.001)
 }

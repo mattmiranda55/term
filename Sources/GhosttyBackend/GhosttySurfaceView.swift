@@ -62,6 +62,12 @@ final class GhosttySurfaceView: NSView, TerminalSession {
         return info
     }
 
+    func apply(_ settings: TerminalSettings) throws {
+        let config = try makeGhosttyConfig(settings)
+        defer { ghostty_config_free(config) }
+        ghostty_surface_update_config(surface, config)
+    }
+
     // MARK: Window state
 
     override var acceptsFirstResponder: Bool { true }

@@ -53,12 +53,6 @@ public final class GhosttyEngine: TerminalEngine {
         try GhosttySurfaceView(app: app)
     }
 
-    public func apply(_ settings: TerminalSettings) throws {
-        let config = try makeGhosttyConfig(settings)
-        defer { ghostty_config_free(config) }
-        ghostty_app_update_config(app, config)
-    }
-
     fileprivate func tick() {
         ghostty_app_tick(app)
     }

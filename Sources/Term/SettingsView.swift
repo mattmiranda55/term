@@ -10,7 +10,7 @@ struct SettingsView: View {
     var body: some View {
         Form {
             Slider(value: $opacity, in: 0...1) {
-                Text("Background opacity")
+                Text("Overlay opacity")
             } minimumValueLabel: {
                 Text("Clear")
             } maximumValueLabel: {

@@ -3,8 +3,6 @@ import AppKit
 @MainActor
 public protocol TerminalEngine: AnyObject {
     func makeSession() throws -> any TerminalSession
-    /// Updates every open session.
-    func apply(_ settings: TerminalSettings) throws
 }
 
 /// `view` must take keyboard focus and respond to `copy:`, `paste:` and `selectAll:`.
@@ -15,6 +13,7 @@ public protocol TerminalSession: AnyObject {
     var onExit: (() -> Void)? { get set }
     /// The program running in the shell, or nil when the shell is waiting at its prompt.
     var runningProgram: String? { get }
+    func apply(_ settings: TerminalSettings) throws
 }
 
 public struct TerminalSettings {
@@ -34,7 +33,7 @@ public struct TerminalSettings {
         fontFamily: "Paper Mono",
         fontSize: 13,
         background: "#24283b",
-        backgroundOpacity: 0.8,
+        backgroundOpacity: 1,
         foreground: "#bb9af7",
         cursor: "#ff4785",
         cursorText: "#24283b",
