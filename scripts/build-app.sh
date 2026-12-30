@@ -12,6 +12,6 @@ mkdir -p "$app/Contents/MacOS"
 cp "$binary" "$app/Contents/MacOS/Term"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 
-# macOS ties the Accessibility permission to this signature, so ad-hoc signing would lose it on every build.
-codesign --force --sign "Apple Development" "$app"
+# Ad-hoc on purpose: never sign with a certificate from the keychain, even though macOS then drops the Accessibility permission on every build.
+codesign --force --sign - "$app"
 echo "Built $app"

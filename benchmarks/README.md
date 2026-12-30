@@ -32,11 +32,7 @@ The other computer has to be a Mac with Apple silicon and macOS 26 or later.
    scripts/build-app.sh
    ```
 
-If the last script stops at `codesign` because there is no "Apple Development" certificate, either add one in Xcode (Settings, Accounts, your Apple ID, Manage Certificates) and run it again, or sign the app for this Mac only:
-
-```bash
-codesign --force --sign - build/Term.app
-```
+The app is signed ad hoc, so no certificate or Apple ID is needed.
 
 ## 2. Make it a fair test
 
