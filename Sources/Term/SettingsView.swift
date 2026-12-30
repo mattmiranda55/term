@@ -2,7 +2,13 @@ import ServiceManagement
 import SwiftUI
 
 struct SettingsView: View {
+    private static let permissionChanged = Notification.Name("com.apple.accessibility.api")
+    private static let accessibilitySettings = URL(
+        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+
     @State private var opacity = Preferences.opacity
+    @State private var makeRoom = Preferences.makeRoom
+    @State private var canMoveWindows = OtherWindow.isAllowed
     @State private var loginStatus = SMAppService.mainApp.status
     @State private var loginError: String?
     let onOpacityChange: (Double) -> Void
@@ -18,6 +24,24 @@ struct SettingsView: View {
             }
             .onChange(of: opacity) { onOpacityChange(opacity) }
 
+            Picker(selection: $makeRoom) {
+                Text("Off").tag(MakeRoomStyle.off)
+                Text("Below the terminal").tag(MakeRoomStyle.below)
+                Text("Beside the terminal").tag(MakeRoomStyle.side)
+            } label: {
+                Text("Make room")
+                Text("Shrinks the window you are using while the overlay is open, then puts it back.")
+            }
+            .onChange(of: makeRoom) {
+                Preferences.makeRoom = makeRoom
+                if makeRoom != .off, !canMoveWindows { OtherWindow.askForPermission() }
+            }
+            if makeRoom != .off, !canMoveWindows {
+                LabeledContent("Make room needs permission. Allow Term under Accessibility.") {
+                    Button("Open System Settings") { NSWorkspace.shared.open(Self.accessibilitySettings) }
+                }
+            }
+
             Toggle(isOn: Binding(get: { startsAtLogin }, set: setStartsAtLogin)) {
                 Text("Start at login")
                 Text("Term starts in the background, so the overlay shortcut works right away.")
@@ -32,7 +56,11 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: 460, height: 230)
+        .frame(width: 460, height: 350)
+        .onReceive(DistributedNotificationCenter.default().publisher(for: Self.permissionChanged)) { _ in
+            // macOS sends this just before the new value can be read.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { canMoveWindows = OtherWindow.isAllowed }
+        }
     }
 
     private var startsAtLogin: Bool {

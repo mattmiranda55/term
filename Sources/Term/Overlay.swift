@@ -6,6 +6,8 @@ import TerminalInterface
 final class Overlay: NSObject, NSWindowDelegate {
     private let panel = OverlayPanel()
     private let content = OverlayContentView()
+    private let makeRoom = MakeRoom(findWindow: OtherWindow.focused) { Preferences.roomChanges = $0 }
+    private var layout: RoomLayout!
     private var isOpen = false
 
     /// Nil until the overlay is first opened, and again after its shell exits.
@@ -25,6 +27,11 @@ final class Overlay: NSObject, NSWindowDelegate {
         super.init()
         panel.contentView = content
         panel.delegate = self
+        OtherWindow.limitWaiting()
+        if OtherWindow.isAllowed { makeRoom.recover(Preferences.roomChanges, windows: OtherWindow.all) }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(screensChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
     /// Opens the overlay, focuses it if another window has the keyboard, or hides it.
@@ -39,48 +46,79 @@ final class Overlay: NSObject, NSWindowDelegate {
     }
 
     func open() {
+        let style = Preferences.makeRoom
+        let movesWindows = style != .off && OtherWindow.isAllowed
+        let front = movesWindows ? makeRoom.frontWindow() : nil
         // For a background app, `main` is the screen with the active window.
-        let screen = NSScreen.main!
+        let screen = front.flatMap { NSScreen.showing($0.frame) } ?? NSScreen.main!
+        layout = RoomLayout(style: style, screen: screen.frame, usable: screen.usableFrame, anchor: front?.frame)
+        let size = style == .side ? NSSize(width: Preferences.sideWidth, height: 0) : Preferences.overlaySize
         isOpen = true
         panel.ignoresMouseEvents = false
-        panel.setFrame(frame(for: Preferences.overlaySize, on: screen), display: true)
-        content.notchWidth = screen.notchWidth
+        panel.setFrame(layout.terminalFrame(for: size), display: true)
+        content.roundedCorners = style == .side
+            ? [.layerMinXMinYCorner, .layerMinXMaxYCorner] : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         panel.orderFrontRegardless()
         panel.makeKey()
         panel.makeFirstResponder(session!.view)
-        content.reveal(true)
+        content.reveal(true, from: hiddenPart(on: screen))
+        guard movesWindows else { return }
+        // After the overlay is on its way, because a slow app would hold it up.
+        DispatchQueue.main.async { [self] in
+            if isOpen { makeRoom.open(layout, terminal: panel.frame, first: front) }
+        }
     }
 
     func close() {
         isOpen = false
         panel.ignoresMouseEvents = true
-        content.reveal(false)
+        content.reveal(false, from: hiddenPart(on: panel.screen ?? NSScreen.main!))
+        DispatchQueue.main.async { [self] in
+            if !isOpen { makeRoom.close() }
+        }
         // A timer, because a delayed animation would leave an invisible panel holding the keyboard.
         DispatchQueue.main.asyncAfter(deadline: .now() + OverlayContentView.hideDuration) { [self] in
             if !isOpen { panel.orderOut(nil) }
         }
     }
 
-    private func frame(for size: NSSize, on screen: NSScreen) -> NSRect {
-        let width = min(size.width, screen.frame.width)
-        let height = min(size.height, screen.frame.height - screen.topInset)
-        return NSRect(
-            x: (screen.frame.midX - width / 2).rounded(),
-            y: screen.frame.maxY - screen.topInset - height,
-            width: width, height: height)
+    /// Puts other apps' windows back right away. Call before Term quits.
+    func putWindowsBack() {
+        makeRoom.close()
+    }
+
+    /// The strip that the overlay grows out of: the notch, or the screen's right edge.
+    private func hiddenPart(on screen: NSScreen) -> NSRect {
+        let size = panel.frame.size
+        if layout.style == .side { return NSRect(x: size.width, y: 0, width: 0, height: size.height) }
+        let width = min(screen.notchWidth, size.width)
+        let x = screen.frame.midX - panel.frame.minX - width / 2
+        return NSRect(x: min(max(x, 0), size.width - width), y: size.height, width: width, height: 0)
+    }
+
+    @objc private func screensChanged() {
+        if isOpen, !NSScreen.screens.contains(where: { $0.frame == layout.screen }) { close() }
     }
 
     // MARK: Resizing
 
-    /// Keeps the panel centered under the notch while an edge is dragged.
+    /// Keeps the panel attached to its edge of the screen while another edge is dragged.
     func windowDidResize(_ notification: Notification) {
         guard panel.inLiveResize else { return }
-        let centered = frame(for: panel.frame.size, on: panel.screen!)
-        if panel.frame != centered { panel.setFrame(centered, display: true) }
+        let attached = layout.terminalFrame(for: panel.frame.size)
+        if panel.frame != attached { panel.setFrame(attached, display: true) }
     }
 
     func windowDidEndLiveResize(_ notification: Notification) {
-        Preferences.overlaySize = panel.frame.size
+        let size = panel.frame.size
+        if layout.style == .side {
+            Preferences.sideWidth = size.width
+        } else if layout.matchesWindowWidth {
+            Preferences.overlaySize.height = size.height
+        } else {
+            Preferences.overlaySize = size
+        }
+        makeRoom.terminalResized(to: panel.frame)
     }
 }
 
@@ -98,7 +136,7 @@ private final class OverlayPanel: NSPanel {
         canHide = false
         isReleasedWhenClosed = false
         animationBehavior = .none
-        minSize = NSSize(width: 320, height: 120)
+        minSize = RoomLayout.minimumTerminal
         isOpaque = false
         // Clicks fall through a fully clear window.
         backgroundColor = NSColor.white.withAlphaComponent(0.001)
@@ -113,7 +151,12 @@ private final class OverlayContentView: NSView {
     private static let cornerRadius: CGFloat = 14
     private let revealMask = CALayer()
     private var isRevealed = false
-    var notchWidth: CGFloat = 0
+    var roundedCorners: CACornerMask = [] {
+        didSet {
+            layer!.maskedCorners = roundedCorners
+            revealMask.maskedCorners = roundedCorners
+        }
+    }
 
     var terminal: NSView? {
         didSet {
@@ -126,14 +169,11 @@ private final class OverlayContentView: NSView {
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        let bottomCorners: CACornerMask = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         layer!.cornerRadius = Self.cornerRadius
-        layer!.maskedCorners = bottomCorners
         layer!.borderWidth = 1
         layer!.borderColor = NSColor.white.withAlphaComponent(0.15).cgColor
         revealMask.backgroundColor = NSColor.black.cgColor
         revealMask.cornerRadius = Self.cornerRadius
-        revealMask.maskedCorners = bottomCorners
         layer!.mask = revealMask
     }
 
@@ -149,10 +189,9 @@ private final class OverlayContentView: NSView {
     }
 
     /// Animates a mask instead of the window size, so the shell is not resized on every frame.
-    func reveal(_ shown: Bool) {
+    func reveal(_ shown: Bool, from hidden: NSRect) {
         layoutSubtreeIfNeeded()
         isRevealed = shown
-        let hidden = NSRect(x: bounds.midX - notchWidth / 2, y: bounds.maxY, width: notchWidth, height: 0)
         if shown, revealMask.animationKeys() == nil { setMask(hidden) }
 
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -178,6 +217,18 @@ extension NSScreen {
     fileprivate var notchWidth: CGFloat {
         guard let left = auxiliaryTopLeftArea, let right = auxiliaryTopRightArea else { return 0 }
         return right.minX - left.maxX
+    }
+
+    /// The screen that shows the middle of a window.
+    fileprivate static func showing(_ frame: NSRect) -> NSScreen? {
+        screens.first { $0.frame.contains(NSPoint(x: frame.midX, y: frame.midY)) }
+    }
+
+    /// The space clear of the menu bar, notch and Dock.
+    fileprivate var usableFrame: NSRect {
+        var usable = visibleFrame
+        usable.size.height = frame.maxY - topInset - usable.minY
+        return usable
     }
 
     /// The menu bar height, or the notch height when a full-screen app hides the menu bar.

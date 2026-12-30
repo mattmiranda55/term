@@ -19,7 +19,8 @@ A personal macOS terminal with normal windows, plus an overlay that opens on top
 - Start at login is a setting, off by default. Started that way, Term opens no window.
 - Only the overlay is translucent. It has an opacity slider and stays on top when unfocused. Windows are solid.
 - Cmd+` opens or focuses the overlay, or hides it when it is already focused.
-- Make room, which shrinks the other window to fit beside the terminal, is an option that is off by default.
+- Make room shrinks the window you are using to fit below or beside the overlay, and puts it back when the overlay hides. It is off by default and needs the Accessibility permission.
+- With make room on, an app you switch to takes the first window's place, and the first window stays behind it.
 
 ## Prototype steps
 
