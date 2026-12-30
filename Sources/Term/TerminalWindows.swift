@@ -5,7 +5,8 @@ import TerminalInterface
 @MainActor
 final class TerminalWindows {
     private(set) var all: [TerminalWindow] = []
-    private let makeSession: () -> (any TerminalSession)?
+    let sshProfiles = SSHProfiles()
+    private let makeSession: (String?) -> (any TerminalSession)?
 
     /// Every window shows a tab bar during a drag, so that a tab can be dropped on it.
     var isDragging = false {
@@ -17,7 +18,7 @@ final class TerminalWindows {
     var sessions: [any TerminalSession] { all.flatMap(\.panes).map(\.session) }
 
     /// `makeSession` tells the user about a failure itself and returns nil.
-    init(makeSession: @escaping () -> (any TerminalSession)?) {
+    init(makeSession: @escaping (_ input: String?) -> (any TerminalSession)?) {
         self.makeSession = makeSession
     }
 
@@ -26,18 +27,18 @@ final class TerminalWindows {
         open(tab, frame: all.last?.window.frame.offsetBy(dx: 24, dy: -24))
     }
 
-    func newTab(in window: TerminalWindow) {
-        guard let tab = makeTab() else { return }
+    func newTab(in window: TerminalWindow, connectingTo connection: SSHConnection? = nil) {
+        guard let tab = makeTab(connection) else { return }
         window.insert(tab, at: window.selectedIndex + 1)
     }
 
-    func split(_ window: TerminalWindow, sideBySide: Bool) {
+    func split(_ window: TerminalWindow, sideBySide: Bool, connectingTo connection: SSHConnection? = nil) {
         let pane = window.selected.focused
         guard Tab.canSplit(pane, sideBySide: sideBySide) else {
             NSSound.beep()
             return
         }
-        guard let tab = makeTab() else { return }
+        guard let tab = makeTab(connection) else { return }
         place(tab, beside: pane, on: sideBySide ? .right : .down)
     }
 
@@ -45,8 +46,9 @@ final class TerminalWindows {
         all.removeAll { $0 === window }
     }
 
-    private func makeTab() -> Tab? {
-        makeSession().map { Tab(PaneView($0)) }
+    private func makeTab(_ connection: SSHConnection? = nil) -> Tab? {
+        let input = connection.map { $0.command + "\n" }
+        return makeSession(input).map { Tab(PaneView($0, connectionName: connection?.name)) }
     }
 
     private func open(_ tab: Tab, frame: NSRect?) {

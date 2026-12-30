@@ -16,7 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private var engine: (any TerminalEngine)!
     private var overlay: Overlay!
-    private lazy var windows = TerminalWindows { [unowned self] in makeSession() }
+    private lazy var windows = TerminalWindows { [unowned self] in makeSession(input: $0) }
     private var hotKey: HotKey!
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
@@ -93,6 +93,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         windows.front?.moveFocus(Direction(rawValue: item.tag)!)
     }
 
+    @objc private func toggleSidebar() { windows.front?.toggleSidebar() }
+
     @objc private func selectPreviousTab() { windows.front?.selectTab(offset: -1) }
     @objc private func selectNextTab() { windows.front?.selectTab(offset: 1) }
 
@@ -103,7 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     @objc private func toggleOverlay() {
         if overlay.session == nil {
-            guard let session = makeSession() else { return }
+            guard let session = makeSession(input: nil) else { return }
             overlay.session = session
             applyOverlayOpacity()
         }
@@ -111,9 +113,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     /// Shows an alert and returns nil on failure, because other shells may still be running.
-    private func makeSession() -> (any TerminalSession)? {
+    private func makeSession(input: String?) -> (any TerminalSession)? {
         do {
-            return try engine.makeSession()
+            return try engine.makeSession(input: input)
         } catch {
             let alert = NSAlert()
             alert.messageText = "Term could not open a new shell"
@@ -170,7 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let windowActions = [
             #selector(newTab), #selector(selectTab), #selector(selectPreviousTab), #selector(selectNextTab),
-            #selector(splitRight), #selector(splitDown), #selector(moveFocus),
+            #selector(splitRight), #selector(splitDown), #selector(moveFocus), #selector(toggleSidebar),
         ]
         return !(overlay.isFocused && windowActions.contains(item.action!))
     }
@@ -216,6 +218,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize), keyEquivalent: "m")
+        let sidebar = window.addItem(
+            withTitle: "Show or Hide Sidebar", action: #selector(toggleSidebar), keyEquivalent: "s")
+        sidebar.keyEquivalentModifierMask = [.command, .control]
         window.addItem(withTitle: "Show Previous Tab", action: #selector(selectPreviousTab), keyEquivalent: "{")
         window.addItem(withTitle: "Show Next Tab", action: #selector(selectNextTab), keyEquivalent: "}")
         let arrows: [(String, Direction, Int)] = [

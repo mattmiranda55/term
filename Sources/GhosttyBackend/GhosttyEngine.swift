@@ -49,8 +49,8 @@ public final class GhosttyEngine: TerminalEngine {
             name: NSTextInputContext.keyboardSelectionDidChangeNotification, object: nil)
     }
 
-    public func makeSession() throws -> any TerminalSession {
-        try GhosttySurfaceView(app: app)
+    public func makeSession(input: String?) throws -> any TerminalSession {
+        try GhosttySurfaceView(app: app, input: input)
     }
 
     fileprivate func tick() {

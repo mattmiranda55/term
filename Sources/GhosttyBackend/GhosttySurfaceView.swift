@@ -17,7 +17,7 @@ final class GhosttySurfaceView: NSView, TerminalSession {
     /// Non-nil only while `keyDown` runs, to collect what the input method inserts.
     var insertedText: [String]?
 
-    init(app: ghostty_app_t) throws {
+    init(app: ghostty_app_t, input: String?) throws {
         super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
 
         let pointer = Unmanaged.passUnretained(self).toOpaque()
@@ -26,9 +26,15 @@ final class GhosttySurfaceView: NSView, TerminalSession {
         config.platform.macos.nsview = pointer
         config.userdata = pointer
         config.scale_factor = NSScreen.main!.backingScaleFactor
-        guard let surface = ghostty_surface_new(app, &config) else {
-            throw GhosttyError.surfaceCreationFailed
+        let surface = if let input {
+            input.withCString {
+                config.initial_input = $0
+                return ghostty_surface_new(app, &config)
+            }
+        } else {
+            ghostty_surface_new(app, &config)
         }
+        guard let surface else { throw GhosttyError.surfaceCreationFailed }
         self.surface = surface
 
         addTrackingArea(NSTrackingArea(

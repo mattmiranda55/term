@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import TerminalInterface
 
 /// A normal window with one or more tabs.
@@ -27,7 +28,6 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
             defer: false)
         super.init()
         window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 320, height: 160)
         window.appearance = NSAppearance(named: .darkAqua)
         window.tabbingMode = .disallowed
         window.contentView = content
@@ -42,6 +42,7 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         tab.window = self
         content.terminalWindow = self
         content.tabBar.terminalWindow = self
+        addSidebar()
         content.show(tab.root)
         tabChanged(tab)
         focusObservation = window.observe(\.firstResponder) { [weak self] _, _ in
@@ -53,6 +54,44 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         focusTerminal()
+    }
+
+    // MARK: Sidebar
+
+    private func addSidebar() {
+        content.sidebar = SidebarHostingView(rootView: SidebarView(profiles: owner.sshProfiles) { [weak self] in
+            self?.connect(to: $0, in: $1)
+        })
+        showSidebar(Preferences.showsSidebar)
+
+        let button = NSButton(
+            image: NSImage(systemSymbolName: "sidebar.left", accessibilityDescription: "Show or Hide Sidebar")!,
+            target: self, action: #selector(toggleSidebar))
+        button.isBordered = false
+        button.toolTip = "Show or Hide Sidebar"
+        button.frame = NSRect(x: 0, y: 0, width: 32, height: 28)
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.view = button
+        accessory.layoutAttribute = .leading
+        window.addTitlebarAccessoryViewController(accessory)
+    }
+
+    private func connect(to connection: SSHConnection, in placement: SidebarView.Placement) {
+        switch placement {
+        case .tab: owner.newTab(in: self, connectingTo: connection)
+        case .split: owner.split(self, sideBySide: true, connectingTo: connection)
+        }
+    }
+
+    /// New windows open the same way.
+    @objc func toggleSidebar() {
+        showSidebar(!content.showsSidebar)
+        Preferences.showsSidebar = content.showsSidebar
+    }
+
+    private func showSidebar(_ isShown: Bool) {
+        content.showsSidebar = isShown
+        window.minSize = NSSize(width: 320 + (isShown ? SidebarView.width : 0), height: 160)
     }
 
     // MARK: Tabs
@@ -153,6 +192,10 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         confirm(closing: tab.panes) { tab.window?.detach(tab) }
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        owner.sshProfiles.reloadConfig()
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if panes.allSatisfy({ $0.session.runningProgram == nil }) { return true }
         confirm(closing: panes) { [weak self] in self?.window.close() }
@@ -190,18 +233,31 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
     /// Resizes one column or row at a time while an edge is dragged.
     func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
         guard window.inLiveResize else { return frameSize }
-        // The title bar, plus the tab bar when it is showing.
-        let bars = window.frame.height - selected.root.frame.height
+        // The title bar, plus the sidebar and tab bar when they are showing.
+        let extraWidth = window.frame.width - selected.root.frame.width
+        let extraHeight = window.frame.height - selected.root.frame.height
         let fitted = selected.focused.session.sizeFittingCells(
-            NSSize(width: frameSize.width, height: frameSize.height - bars))
-        return NSSize(width: fitted.width, height: fitted.height + bars)
+            NSSize(width: frameSize.width - extraWidth, height: frameSize.height - extraHeight))
+        return NSSize(width: fitted.width + extraWidth, height: fitted.height + extraHeight)
     }
 }
 
-/// The tab bar and the selected tab. Also where a dragged tab is dropped to make a split.
+/// The sidebar, the tab bar and the selected tab. Also where a dragged tab is dropped to make a split.
 private final class WindowContentView: NSView {
     let tabBar = TabBarView()
     weak var terminalWindow: TerminalWindow?
+    var sidebar: NSView? {
+        didSet {
+            oldValue?.removeFromSuperview()
+            if let sidebar { addSubview(sidebar) }
+        }
+    }
+    var showsSidebar = false {
+        didSet {
+            sidebar?.isHidden = !showsSidebar
+            layoutContent()
+        }
+    }
     private var root: PaneRootView?
     private var reservesTabBar = false
     private let dropHighlight = NSBox()
@@ -246,9 +302,12 @@ private final class WindowContentView: NSView {
 
     private func layoutContent() {
         let barHeight = TabBarView.height
-        tabBar.frame = NSRect(x: 0, y: bounds.height - barHeight, width: bounds.width, height: barHeight)
+        let left = showsSidebar ? SidebarView.width : 0
+        let width = max(1, bounds.width - left)
+        sidebar?.frame = NSRect(x: 0, y: 0, width: SidebarView.width, height: bounds.height)
+        tabBar.frame = NSRect(x: left, y: bounds.height - barHeight, width: width, height: barHeight)
         root?.frame = NSRect(
-            x: 0, y: 0, width: bounds.width, height: bounds.height - (reservesTabBar ? barHeight : 0))
+            x: left, y: 0, width: width, height: bounds.height - (reservesTabBar ? barHeight : 0))
     }
 
     // MARK: Drops

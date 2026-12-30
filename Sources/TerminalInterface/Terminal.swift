@@ -2,7 +2,8 @@ import AppKit
 
 @MainActor
 public protocol TerminalEngine: AnyObject {
-    func makeSession() throws -> any TerminalSession
+    /// `input` is typed into the shell once it starts.
+    func makeSession(input: String?) throws -> any TerminalSession
 }
 
 /// `view` must take keyboard focus and respond to `copy:`, `paste:` and `selectAll:`.

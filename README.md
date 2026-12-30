@@ -11,6 +11,8 @@ A personal macOS terminal with normal windows, plus an overlay that opens on top
 - Term is a normal app that keeps running in the background when its windows are closed. The overlay and each window have their own shell.
 - Tabs use our own tab bar, because macOS tabs cannot be dropped onto a terminal to split it. The overlay has no tabs.
 - A tab can be split into terminals side by side or stacked. Tabs and splits can be dragged into each other and between windows. Unfocused splits are dimmed.
+- The sidebar lists SSH profiles. It reads hosts from `~/.ssh/config` and never writes to it. Profiles added in Term are kept in its own settings, without passwords.
+- Connecting types `ssh` into a new local shell, so you are back at a local prompt when the connection ends.
 - Closing a window, tab or split ends its shell. Hiding the overlay does not.
 - Start at login is a setting, off by default. Started that way, Term opens no window.
 - Only the overlay is translucent. It has an opacity slider and stays on top when unfocused. Windows are solid.

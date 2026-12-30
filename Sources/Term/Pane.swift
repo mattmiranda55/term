@@ -5,12 +5,15 @@ import TerminalInterface
 final class PaneView: NSView {
     let session: any TerminalSession
     private(set) var title = "Term"
+    /// The SSH profile this terminal was opened with.
+    private let connectionName: String?
     /// Nil while the pane is being moved, and after its shell ends.
     weak var tab: Tab?
     private let handle = PaneHandleView()
 
-    init(_ session: any TerminalSession) {
+    init(_ session: any TerminalSession, connectionName: String?) {
         self.session = session
+        self.connectionName = connectionName
         super.init(frame: session.view.frame)
         addSubview(session.view)
         addSubview(handle)
@@ -18,7 +21,7 @@ final class PaneView: NSView {
 
         session.onTitleChange = { [weak self] title in
             guard let self else { return }
-            self.title = title
+            self.title = titleWithConnection(title)
             if let tab { tab.window?.tabChanged(tab) }
         }
         session.onExit = { [weak self] in
@@ -28,6 +31,12 @@ final class PaneView: NSView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    /// Names the profile only while ssh is running, because the local shell comes back when it ends.
+    private func titleWithConnection(_ title: String) -> String {
+        guard let connectionName, session.runningProgram == "ssh", !title.contains(connectionName) else { return title }
+        return "\(connectionName): \(title)"
     }
 
     override func setFrameSize(_ newSize: NSSize) {
