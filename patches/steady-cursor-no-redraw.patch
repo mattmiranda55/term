@@ -1,0 +1,14 @@
+diff --git a/src/renderer/Thread.zig b/src/renderer/Thread.zig
+index 19d43f5..ebbc2ac 100644
+--- a/src/renderer/Thread.zig
++++ b/src/renderer/Thread.zig
+@@ -674,7 +674,8 @@ fn cursorTimerCallback(
+     };
+ 
+     t.flags.cursor_blink_visible = !t.flags.cursor_blink_visible;
+-    t.wakeup.notify() catch {};
++    // A steady cursor looks the same on every tick, so there is nothing to redraw.
++    if (t.renderer.terminal_state.cursor.blinking) t.wakeup.notify() catch {};
+ 
+     t.cursor_h.run(
+         &t.loop,

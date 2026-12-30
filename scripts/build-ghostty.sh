@@ -20,6 +20,15 @@ if [ "$actual_commit" != "$GHOSTTY_COMMIT" ]; then
 fi
 
 cd "$source_dir"
+for patch in "$root"/patches/*.patch; do
+    if git apply --reverse --check "$patch" 2>/dev/null; then
+        echo "Already applied: $(basename "$patch")"
+    else
+        git apply "$patch"
+        echo "Applied: $(basename "$patch")"
+    fi
+done
+
 zig build \
     -Doptimize=ReleaseFast \
     -Dsentry=false \
