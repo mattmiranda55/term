@@ -1,7 +1,7 @@
 import Observation
 
 /// Where a running ssh command is connected.
-struct SSHTarget: Equatable {
+struct SSHTarget: Hashable {
     private static let optionsWithValue = Set("BbcDEeFIiJLlmOoPpQRSWw")
 
     let host: String
@@ -45,24 +45,18 @@ struct SSHTarget: Equatable {
             host = destination
         }
     }
-
-    func matches(_ profile: SSHProfile) -> Bool {
-        host == profile.host && user == profile.user && port == profile.port
-    }
-
-    func matches(_ configHost: SSHConfigHost) -> Bool {
-        host == configHost.alias || (host == configHost.hostName && user == configHost.user)
-    }
 }
 
-/// The host that the focused terminal in one window is on.
+/// Which hosts the terminals in one window are on.
 @MainActor
 @Observable
-final class CurrentSSHTarget {
-    private(set) var value: SSHTarget?
+final class SSHActivity {
+    private(set) var focused: SSHTarget?
+    private(set) var open: Set<SSHTarget> = []
 
     /// Assigning an equal value would redraw the sidebar for nothing.
-    func update(_ target: SSHTarget?) {
-        if target != value { value = target }
+    func update(focused: SSHTarget?, open: Set<SSHTarget>) {
+        if focused != self.focused { self.focused = focused }
+        if open != self.open { self.open = open }
     }
 }

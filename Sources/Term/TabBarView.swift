@@ -19,7 +19,7 @@ final class TabBarView: NSView {
         selection.boxType = .custom
         selection.borderWidth = 0
         selection.cornerRadius = 6
-        selection.fillColor = NSColor.white.withAlphaComponent(0.14)
+        selection.fillColor = Theme.raised
         addSubview(selection)
         addButton.image = NSImage(systemSymbolName: "plus", accessibilityDescription: "New Tab")
         addButton.isBordered = false
@@ -82,10 +82,8 @@ final class TabBarView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        NSColor.windowBackgroundColor.setFill()
+        Theme.background.setFill()
         bounds.fill()
-        NSColor.separatorColor.setFill()
-        NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
     }
 
     @objc private func addTab() {

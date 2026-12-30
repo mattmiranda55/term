@@ -47,17 +47,18 @@ struct SSHConfigHost: Identifiable, Equatable {
     let alias: String
     var hostName: String?
     var user: String?
+    var port: String?
 
     var id: String { alias }
 
-    var address: String {
-        let host = hostName ?? alias
-        return user.map { "\($0)@\(host)" } ?? host
-    }
+    /// ssh replaces %h with the alias.
+    var server: String { hostName?.replacingOccurrences(of: "%h", with: alias) ?? alias }
+
+    var address: String { user.map { "\($0)@\(server)" } ?? server }
 
     /// These accept git commands but do not give you a shell.
     var isGitOnly: Bool {
-        user == "git" || Self.gitHosts.contains(hostName ?? alias)
+        user == "git" || Self.gitHosts.contains(server)
     }
 
     var connection: SSHConnection {
@@ -68,7 +69,7 @@ struct SSHConfigHost: Identifiable, Equatable {
             target: SSHTarget(host: alias, user: "", port: ""))
     }
 
-    /// Reads Host, HostName and User. Skips patterns such as `*`, and does not follow Include.
+    /// Reads Host, HostName, User and Port. Skips patterns such as `*`, and does not follow Include.
     static func parse(_ config: String) -> [SSHConfigHost] {
         var hosts: [SSHConfigHost] = []
         var block: Range<Int> = 0..<0
@@ -86,6 +87,8 @@ struct SSHConfigHost: Identifiable, Equatable {
                 for index in block where hosts[index].hostName == nil { hosts[index].hostName = words[1] }
             case "user":
                 for index in block where hosts[index].user == nil { hosts[index].user = words[1] }
+            case "port":
+                for index in block where hosts[index].port == nil { hosts[index].port = words[1] }
             default:
                 continue
             }
@@ -106,17 +109,16 @@ final class SSHProfiles {
     private(set) var configError: String?
     private var configHosts: [SSHConfigHost] = []
 
-    func visibleConfigHosts(includingHidden: Bool) -> [SSHConfigHost] {
-        configHosts.filter { !$0.isGitOnly && (includingHidden || !hidden.contains($0.alias)) }
+    /// Includes hidden logins, so that hiding one does not rename the rest.
+    var machines: [SSHMachine] {
+        let hosts = configHosts.filter { !$0.isGitOnly }
+        return SSHMachine.group(
+            saved.map { SSHLogin(source: .saved($0)) } + hosts.map { SSHLogin(source: .config($0)) })
     }
 
-    func savedProfile(for target: SSHTarget) -> SSHProfile? {
-        saved.first(where: target.matches)
-    }
-
-    /// An exact alias wins, because several aliases can share one server. Includes hidden and git-only hosts.
-    func configHost(for target: SSHTarget) -> SSHConfigHost? {
-        configHosts.first { $0.alias == target.host } ?? configHosts.first(where: target.matches)
+    func isHidden(_ login: SSHLogin) -> Bool {
+        if case .config(let host) = login.source { return hidden.contains(host.alias) }
+        return false
     }
 
     /// Picks up edits to ~/.ssh/config. Term never writes to that file.

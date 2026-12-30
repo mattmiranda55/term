@@ -13,7 +13,7 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
     private(set) var selected: Tab
     private let content = WindowContentView()
     private var focusObservation: NSKeyValueObservation?
-    private let currentTarget = CurrentSSHTarget()
+    private let sshActivity = SSHActivity()
     private var targetTimer: Timer?
 
     var panes: [PaneView] { tabs.flatMap(\.panes) }
@@ -32,6 +32,9 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
         window.tabbingMode = .disallowed
+        window.backgroundColor = Theme.background
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
         window.contentView = content
         window.delegate = self
 
@@ -62,7 +65,7 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
     // MARK: Sidebar
 
     private func addSidebar() {
-        content.sidebar = SidebarHostingView(rootView: SidebarView(profiles: owner.sshProfiles, current: currentTarget) { [weak self] in
+        content.sidebar = SidebarHostingView(rootView: SidebarView(profiles: owner.sshProfiles, activity: sshActivity) { [weak self] in
             self?.connect(to: $0, in: $1)
         })
         showSidebar(false)
@@ -111,7 +114,7 @@ final class TerminalWindow: NSObject, NSWindowDelegate {
     }
 
     private func updateTarget() {
-        currentTarget.update(selected.focused.sshTarget())
+        sshActivity.update(focused: selected.focused.sshTarget(), open: Set(panes.compactMap { $0.sshTarget() }))
     }
 
     func windowDidChangeOcclusionState(_ notification: Notification) {
