@@ -7,9 +7,9 @@ protocol PaneContainer: NSView {
     func replace(_ old: NSView, with new: NSView)
 }
 
-/// Fills the window with one terminal or one split.
+/// Fills a tab with one terminal or one split.
 final class PaneRootView: NSView, PaneContainer {
-    private var child: NSView
+    private var child: NSView?
 
     init(_ child: NSView) {
         self.child = child
@@ -28,9 +28,17 @@ final class PaneRootView: NSView, PaneContainer {
         addSubview(new)
     }
 
+    /// Leaves this view empty.
+    func removeChild() -> NSView {
+        let removed = child!
+        child = nil
+        removed.removeFromSuperview()
+        return removed
+    }
+
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        child.frame = bounds
+        child?.frame = bounds
     }
 }
 

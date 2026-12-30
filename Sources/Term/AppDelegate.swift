@@ -16,7 +16,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private var engine: (any TerminalEngine)!
     private var overlay: Overlay!
-    private var windows: [TerminalWindow] = []
+    private lazy var windows = TerminalWindows { [unowned self] in makeSession() }
     private var hotKey: HotKey!
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
@@ -47,8 +47,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// Clicking the Dock icon opens a window when there are none. Otherwise macOS brings back the existing ones.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
-        if windows.isEmpty { newWindow() }
-        return !windows.isEmpty
+        if windows.all.isEmpty { newWindow() }
+        return !windows.all.isEmpty
     }
 
     /// Term keeps running so that the overlay shortcut still works.
@@ -57,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let sessions = windows.flatMap(\.sessions) + [overlay.session].compactMap { $0 }
+        let sessions = windows.sessions + [overlay.session].compactMap { $0 }
         let programs = sessions.compactMap(\.runningProgram)
         if programs.isEmpty { return .terminateNow }
         let names = programs.formatted()
@@ -72,52 +72,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: Shells
 
-    @objc private func newWindow() {
-        makeWindow()?.open()
-    }
+    @objc private func newWindow() { windows.newWindow() }
 
-    /// AppKit looks for this method name to show the + button in the tab bar.
-    @objc func newWindowForTab(_ sender: Any?) {
-        guard let current = NSApp.mainWindow else {
-            newWindow()
-            return
+    @objc private func newTab() {
+        if let window = windows.front {
+            windows.newTab(in: window)
+        } else {
+            windows.newWindow()
         }
-        makeWindow()?.openAsTab(in: current)
-    }
-
-    @objc private func selectTab(_ item: NSMenuItem) {
-        guard let tabs = NSApp.mainWindow?.tabGroup?.windows, item.tag <= tabs.count else { return }
-        tabs[item.tag - 1].makeKeyAndOrderFront(nil)
-    }
-
-    private var frontWindow: TerminalWindow? {
-        windows.first { $0.window.isMainWindow }
     }
 
     @objc private func splitRight() { split(sideBySide: true) }
     @objc private func splitDown() { split(sideBySide: false) }
 
     private func split(sideBySide: Bool) {
-        guard let window = frontWindow else { return }
-        guard window.canSplit(sideBySide: sideBySide) else {
-            NSSound.beep()
-            return
-        }
-        guard let session = makeSession() else { return }
-        window.split(sideBySide: sideBySide, with: session)
+        if let window = windows.front { windows.split(window, sideBySide: sideBySide) }
     }
 
     @objc private func moveFocus(_ item: NSMenuItem) {
-        frontWindow?.moveFocus(Direction(rawValue: item.tag)!)
+        windows.front?.moveFocus(Direction(rawValue: item.tag)!)
     }
 
-    private func makeWindow() -> TerminalWindow? {
-        guard let session = makeSession() else { return nil }
-        let window = TerminalWindow(session: session, previous: windows.last) { [self] closed in
-            windows.removeAll { $0 === closed }
-        }
-        windows.append(window)
-        return window
+    @objc private func selectPreviousTab() { windows.front?.selectTab(offset: -1) }
+    @objc private func selectNextTab() { windows.front?.selectTab(offset: 1) }
+
+    @objc private func selectTab(_ item: NSMenuItem) {
+        guard let window = windows.front, item.tag <= window.tabs.count else { return }
+        window.select(window.tabs[item.tag - 1])
     }
 
     @objc private func toggleOverlay() {
@@ -188,7 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// The overlay has no tabs or splits, so these keys must not change a window behind it.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         let windowActions = [
-            #selector(newWindowForTab), #selector(selectTab),
+            #selector(newTab), #selector(selectTab), #selector(selectPreviousTab), #selector(selectNextTab),
             #selector(splitRight), #selector(splitDown), #selector(moveFocus),
         ]
         return !(overlay.isFocused && windowActions.contains(item.action!))
@@ -198,7 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func closeFrontWindow() {
         if overlay.isFocused {
             overlay.close()
-        } else if let window = windows.first(where: { $0.window.isKeyWindow }) {
+        } else if let window = windows.key {
             window.closeFocusedPane()
         } else {
             NSApp.keyWindow?.performClose(nil)
@@ -223,7 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         let shell = NSMenu(title: "Shell")
         shell.addItem(withTitle: "New Window", action: #selector(newWindow), keyEquivalent: "n")
-        shell.addItem(withTitle: "New Tab", action: #selector(newWindowForTab), keyEquivalent: "t")
+        shell.addItem(withTitle: "New Tab", action: #selector(newTab), keyEquivalent: "t")
         shell.addItem(withTitle: "Split Right", action: #selector(splitRight), keyEquivalent: "d")
         shell.addItem(withTitle: "Split Down", action: #selector(splitDown), keyEquivalent: "D")
         shell.addItem(withTitle: "Close", action: #selector(closeFrontWindow), keyEquivalent: "w")
@@ -235,8 +216,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize), keyEquivalent: "m")
-        window.addItem(withTitle: "Show Previous Tab", action: #selector(NSWindow.selectPreviousTab), keyEquivalent: "{")
-        window.addItem(withTitle: "Show Next Tab", action: #selector(NSWindow.selectNextTab), keyEquivalent: "}")
+        window.addItem(withTitle: "Show Previous Tab", action: #selector(selectPreviousTab), keyEquivalent: "{")
+        window.addItem(withTitle: "Show Next Tab", action: #selector(selectNextTab), keyEquivalent: "}")
         let arrows: [(String, Direction, Int)] = [
             ("Left", .left, NSLeftArrowFunctionKey), ("Right", .right, NSRightArrowFunctionKey),
             ("Up", .up, NSUpArrowFunctionKey), ("Down", .down, NSDownArrowFunctionKey),
