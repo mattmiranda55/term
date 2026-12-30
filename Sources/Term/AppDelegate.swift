@@ -57,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        let sessions = windows.map(\.session) + [overlay.session].compactMap { $0 }
+        let sessions = windows.flatMap(\.sessions) + [overlay.session].compactMap { $0 }
         let programs = sessions.compactMap(\.runningProgram)
         if programs.isEmpty { return .terminateNow }
         let names = programs.formatted()
@@ -88,6 +88,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc private func selectTab(_ item: NSMenuItem) {
         guard let tabs = NSApp.mainWindow?.tabGroup?.windows, item.tag <= tabs.count else { return }
         tabs[item.tag - 1].makeKeyAndOrderFront(nil)
+    }
+
+    private var frontWindow: TerminalWindow? {
+        windows.first { $0.window.isMainWindow }
+    }
+
+    @objc private func splitRight() { split(sideBySide: true) }
+    @objc private func splitDown() { split(sideBySide: false) }
+
+    private func split(sideBySide: Bool) {
+        guard let window = frontWindow else { return }
+        guard window.canSplit(sideBySide: sideBySide) else {
+            NSSound.beep()
+            return
+        }
+        guard let session = makeSession() else { return }
+        window.split(sideBySide: sideBySide, with: session)
+    }
+
+    @objc private func moveFocus(_ item: NSMenuItem) {
+        frontWindow?.moveFocus(Direction(rawValue: item.tag)!)
     }
 
     private func makeWindow() -> TerminalWindow? {
@@ -164,16 +185,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: Menus
 
-    /// The overlay has no tabs, so its keys must not change tabs in a window behind it.
+    /// The overlay has no tabs or splits, so these keys must not change a window behind it.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        let tabActions = [#selector(newWindowForTab), #selector(selectTab)]
-        return !(overlay.isFocused && tabActions.contains(item.action!))
+        let windowActions = [
+            #selector(newWindowForTab), #selector(selectTab),
+            #selector(splitRight), #selector(splitDown), #selector(moveFocus),
+        ]
+        return !(overlay.isFocused && windowActions.contains(item.action!))
     }
 
     /// In the overlay, Cmd+W only hides it. Its shell keeps running.
     @objc private func closeFrontWindow() {
         if overlay.isFocused {
             overlay.close()
+        } else if let window = windows.first(where: { $0.window.isKeyWindow }) {
+            window.closeFocusedPane()
         } else {
             NSApp.keyWindow?.performClose(nil)
         }
@@ -198,6 +224,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let shell = NSMenu(title: "Shell")
         shell.addItem(withTitle: "New Window", action: #selector(newWindow), keyEquivalent: "n")
         shell.addItem(withTitle: "New Tab", action: #selector(newWindowForTab), keyEquivalent: "t")
+        shell.addItem(withTitle: "Split Right", action: #selector(splitRight), keyEquivalent: "d")
+        shell.addItem(withTitle: "Split Down", action: #selector(splitDown), keyEquivalent: "D")
         shell.addItem(withTitle: "Close", action: #selector(closeFrontWindow), keyEquivalent: "w")
 
         let edit = NSMenu(title: "Edit")
@@ -209,6 +237,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize), keyEquivalent: "m")
         window.addItem(withTitle: "Show Previous Tab", action: #selector(NSWindow.selectPreviousTab), keyEquivalent: "{")
         window.addItem(withTitle: "Show Next Tab", action: #selector(NSWindow.selectNextTab), keyEquivalent: "}")
+        let arrows: [(String, Direction, Int)] = [
+            ("Left", .left, NSLeftArrowFunctionKey), ("Right", .right, NSRightArrowFunctionKey),
+            ("Up", .up, NSUpArrowFunctionKey), ("Down", .down, NSDownArrowFunctionKey),
+        ]
+        for (name, direction, key) in arrows {
+            let item = window.addItem(
+                withTitle: "Focus Split \(name)", action: #selector(moveFocus),
+                keyEquivalent: String(UnicodeScalar(key)!))
+            item.keyEquivalentModifierMask = [.command, .option]
+            item.tag = direction.rawValue
+        }
         for number in 1...9 {
             let item = window.addItem(withTitle: "Show Tab \(number)", action: #selector(selectTab), keyEquivalent: "\(number)")
             item.tag = number
