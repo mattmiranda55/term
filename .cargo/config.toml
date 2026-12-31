@@ -4,3 +4,5 @@ target-dir = "build/rune"
 # The crate would build Ghostty in debug mode because the release profile keeps line tables.
 [env]
 LIBGHOSTTY_VT_SYS_OPTIMIZE = "ReleaseFast"
+# Ghostty's build asks git for its own version, and must not find the tags of this repository.
+GIT_CEILING_DIRECTORIES = { value = "build", relative = true }
