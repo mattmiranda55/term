@@ -24,9 +24,10 @@ cargo build --release --locked
 
 app="$root/build/Term.app"
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$root/build/rune/release/term" "$app/Contents/MacOS/Term"
 cp Info.plist "$app/Contents/Info.plist"
+cp icon/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 
 # Ad-hoc on purpose: never sign with a certificate from the keychain.
 codesign --force --sign - "$app"

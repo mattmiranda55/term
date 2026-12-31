@@ -18,6 +18,12 @@ open build/Term.app
 
 Quit the Swift version first if it is running. Both use Cmd+`.
 
+The icon is drawn in `icon/icon.svg`. After changing it, make the icon file again and build:
+
+```bash
+scripts/build-icon.swift
+```
+
 ## Using it
 
 - Cmd+` opens the overlay, focuses it when another app has the keyboard, or hides it. It has its own tabs, and a button that turns a tab into a window.
