@@ -44,6 +44,8 @@ pub struct Preferences {
     pub alerts_when_needed: bool,
     pub alerts_when_done: bool,
     pub alerts_for_messages: bool,
+    /// For commands that ran for a long time. The shell has to report them.
+    pub alerts_for_commands: bool,
     /// The program of new terminals. None for the system's.
     pub shell: Option<String>,
     /// None for home.
@@ -114,6 +116,7 @@ impl Preferences {
             alerts_when_needed: store.get("alertsWhenNeeded").unwrap_or(true),
             alerts_when_done: store.get("alertsWhenDone").unwrap_or(false),
             alerts_for_messages: store.get("alertsForMessages").unwrap_or(true),
+            alerts_for_commands: store.get("alertsForCommands").unwrap_or(false),
             shell: store.get("shell"),
             start_folder: store.get("startFolder"),
             editor: Editor::ALL
@@ -139,7 +142,7 @@ impl Preferences {
     }
 
     pub fn has_alerts(&self) -> bool {
-        self.alerts_when_needed || self.alerts_when_done || self.alerts_for_messages
+        self.alerts_when_needed || self.alerts_when_done || self.alerts_for_messages || self.alerts_for_commands
     }
 
     pub fn placement(&self) -> Option<WindowPlacement> {
@@ -170,6 +173,7 @@ impl Preferences {
             alerts_when_needed,
             alerts_when_done,
             alerts_for_messages,
+            alerts_for_commands,
             shell,
             start_folder,
             editor,
@@ -209,6 +213,7 @@ impl Preferences {
         put(store, "alertsWhenNeeded", Some(*alerts_when_needed))?;
         put(store, "alertsWhenDone", Some(*alerts_when_done))?;
         put(store, "alertsForMessages", Some(*alerts_for_messages))?;
+        put(store, "alertsForCommands", Some(*alerts_for_commands))?;
         put(store, "shell", shell.clone())?;
         put(store, "startFolder", start_folder.clone())?;
         put(store, "editor", Some(editor.id().to_string()))?;

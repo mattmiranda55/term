@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use libghostty_vt::color::Rgb;
 use libghostty_vt::effect::{
     ClipboardWrite, DesktopNotification, OnBell, OnClipboardWrite, OnDesktopNotification, OnProgramStatus, OnPtyWrite,
-    OnReset, OnTitleChanged, ProgramStatus as Report, ProgramStatusKind, ProgramStatusState,
+    OnReset, OnSemanticPrompt, OnTitleChanged, ProgramStatus as Report, ProgramStatusKind, ProgramStatusState,
+    SemanticPrompt, SemanticPromptKind,
 };
 use libghostty_vt::fmt::{Format, Formatter};
 use libghostty_vt::key::{Action, Encoder, Event, Key, Mods, OptionAsAlt};
@@ -64,9 +65,32 @@ pub enum State {
     Done,
     /// Sent a message or rang the bell, without saying what it is doing.
     Notice,
+    /// A long command ended.
+    Finished,
+    /// A long command ended with an error.
+    Failed,
     Error,
     /// Cannot go on until the user does something.
     Blocked,
+}
+
+impl State {
+    /// Nothing is running that could take it back, so it stays until the user has seen it.
+    pub fn is_passing(self) -> bool {
+        matches!(self, State::Notice | State::Finished | State::Failed)
+    }
+}
+
+/// A command counts as long after this.
+const LONG_COMMAND: Duration = if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(30) };
+
+/// A long command that ended.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Finished {
+    /// Empty when the shell did not tell.
+    pub command: String,
+    pub has_failed: bool,
+    pub took: Duration,
 }
 
 /// What happened since the window last looked, besides text. Only the latest of each is kept.
@@ -78,6 +102,7 @@ pub struct News {
     pub status: Option<Option<ProgramStatus>>,
     /// A notification that a program asked the terminal to show.
     pub message: Option<String>,
+    pub finished: Option<Finished>,
     pub copied: Option<String>,
 }
 
@@ -187,6 +212,8 @@ struct Listener {
     input: Sender<Vec<u8>>,
     news: Arc<Mutex<News>>,
     records: Arc<Mutex<Records>>,
+    /// The command that is running, and since when.
+    command: Option<(String, Instant)>,
 }
 
 impl OnPtyWrite for Listener {
@@ -253,6 +280,28 @@ impl OnProgramStatus for Listener {
         let message = text(report.message()).or(reason.map(str::to_string));
         records.set(id, ProgramStatus { state, app: text(report.app()), message });
         self.news.lock().unwrap().status = Some(records.summary());
+    }
+}
+
+impl OnSemanticPrompt for Listener {
+    fn on_semantic_prompt<'t>(&mut self, _: &'t Terminal<'_>, step: SemanticPrompt<'t>) {
+        match step.kind() {
+            Ok(SemanticPromptKind::OutputStart) => {
+                let command = String::from_utf8_lossy(step.command());
+                let command = command.split_whitespace().collect::<Vec<_>>().join(" ");
+                self.command = Some((command, Instant::now()));
+            }
+            Ok(SemanticPromptKind::CommandEnd) => {
+                // Shells also send this before the first command, and after an empty line.
+                let Some((command, started)) = self.command.take() else { return };
+                let took = started.elapsed();
+                if took >= LONG_COMMAND {
+                    let has_failed = step.exit_code().is_some_and(|code| code != 0);
+                    self.news.lock().unwrap().finished = Some(Finished { command, has_failed, took });
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -365,13 +414,14 @@ impl Shell {
         let news = Arc::<Mutex<News>>::default();
         let records = Arc::<Mutex<Records>>::default();
         terminal
-            .register_effects(Listener { input: input.clone(), news: news.clone(), records: records.clone() })
+            .register_effects(Listener { input: input.clone(), news: news.clone(), records: records.clone(), command: None })
             .and_then(|effects| effects.with_on_pty_write())
             .and_then(|effects| effects.with_on_title_changed())
             .and_then(|effects| effects.with_on_bell())
             .and_then(|effects| effects.with_on_desktop_notification())
             .and_then(|effects| effects.with_on_reset())
             .and_then(|effects| effects.with_on_program_status())
+            .and_then(|effects| effects.with_on_semantic_prompt())
             .and_then(|effects| effects.with_on_clipboard_write())
             .unwrap();
         terminal.set_scrollback_max_bytes(Some(HISTORY)).unwrap();

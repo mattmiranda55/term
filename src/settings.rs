@@ -41,6 +41,8 @@ pub struct Page {
     login_error: Option<String>,
     /// Why the shell or the start folder was not changed.
     start_error: Option<String>,
+    /// Why the alerts for long commands were not changed.
+    pub reports_error: Option<String>,
     pub alerts_blocked: bool,
     can_move_windows: bool,
 }
@@ -56,6 +58,7 @@ impl Default for Page {
             login: LoginItemStatus::Disabled,
             login_error: None,
             start_error: None,
+            reports_error: None,
             alerts_blocked: false,
             can_move_windows: system::can_move_windows(),
         }
@@ -625,7 +628,8 @@ impl Term {
 }
 
 fn general(term: &Term, k: &Kit) -> Vec<El> {
-    let Preferences { alerts_when_needed, alerts_when_done, alerts_for_messages, .. } = term.preferences;
+    let Preferences { alerts_when_needed, alerts_when_done, alerts_for_messages, alerts_for_commands, .. } =
+        term.preferences;
     let needed = switch(k, "alerts-needed", "Alert when one needs you", alerts_when_needed, |term| {
         term.preferences.alerts_when_needed ^= true;
         term.preferences.save();
@@ -646,6 +650,14 @@ fn general(term: &Term, k: &Kit) -> Vec<El> {
         line(k, "Alert when one finishes", "", done),
         line(k, "Show messages from other programs", about_messages, messages),
     ];
+    let name = "Alert when a long command finishes";
+    let commands = switch(k, "alerts-commands", name, alerts_for_commands, Term::toggle_command_alerts);
+    let about = "For commands that ran longer than 30 seconds in a terminal you are not looking at. \
+                 Term asks before it adds a few lines to your shell's setup for this.";
+    let mut commands = vec![line(k, name, about, commands)];
+    if let Some(error) = &term.page.reports_error {
+        commands.push(problem(k, "reports-error", error.clone()));
+    }
     if term.page.alerts_blocked && term.preferences.has_alerts() {
         let open = Button::new("Open System Settings").on_press(|_: &mut Term, _: &mut Tx| system::open_alert_settings());
         alerts.push(line(k, "Your system is blocking these", "Allow Term under Notifications.", open.build(k)));
@@ -660,7 +672,11 @@ fn general(term: &Term, k: &Kit) -> Vec<El> {
     if let Some(error) = &term.page.login_error {
         rows.push(problem(k, "login-error", format!("Start at login was not changed: {error}")));
     }
-    let mut sections = vec![section(k, "New terminals", new_terminals(term, k)), section(k, "AI tools", alerts)];
+    let mut sections = vec![
+        section(k, "New terminals", new_terminals(term, k)),
+        section(k, "AI tools", alerts),
+        section(k, "Commands", commands),
+    ];
     if cfg!(target_os = "macos") {
         let editors = Editor::installed();
         let names: Vec<&str> = editors.iter().map(|editor| editor.name()).collect();

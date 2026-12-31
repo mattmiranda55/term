@@ -22,6 +22,7 @@ mod layouts;
 mod machines;
 mod overlay;
 mod reconnect;
+mod reports;
 mod room;
 mod saved;
 mod sessions;

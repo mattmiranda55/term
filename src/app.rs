@@ -640,8 +640,9 @@ impl Term {
         }
         let mut has_news = false;
         let mut statuses = Vec::new();
+        let hears_commands = self.preferences.alerts_for_commands;
         for (id, pane) in &mut self.panes {
-            let news = pane.take_news(tx);
+            let news = pane.take_news(hears_commands, tx);
             has_news |= news.session;
             if news.status {
                 statuses.push(*id);

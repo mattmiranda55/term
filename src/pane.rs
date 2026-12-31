@@ -16,7 +16,7 @@ use crate::app::Term;
 use crate::machines::{Connection, Machines};
 use crate::search::Finder;
 use crate::session::{Facts, Kind, Session};
-use crate::shell::{self, ProgramStatus, Shell, State, Style};
+use crate::shell::{self, Finished, ProgramStatus, Shell, State, Style};
 use crate::shells;
 use crate::ssh::{self, Target};
 use crate::system;
@@ -285,7 +285,7 @@ impl Pane {
     }
 
     /// Does what programs asked for since the last call.
-    pub fn take_news(&mut self, tx: &mut Tx) -> News {
+    pub fn take_news(&mut self, hears_commands: bool, tx: &mut Tx) -> News {
         let Some(shell) = &self.shell else { return News::default() };
         let news = shell.take_news();
         if news.bell {
@@ -316,6 +316,10 @@ impl Pane {
         } else if news.bell {
             found.session |= self.notice(None);
         }
+        if let Some(finished) = news.finished.filter(|_| hears_commands) {
+            let is_new = self.finish(finished);
+            (found.status, found.session) = (found.status || is_new, found.session || is_new);
+        }
         found
     }
 
@@ -323,11 +327,24 @@ impl Pane {
     fn notice(&mut self, message: Option<String>) -> bool {
         match &self.status {
             // Tools that report a status often send these too, and the status says more.
-            Some(status) if status.state != State::Notice => return false,
+            Some(status) if !status.state.is_passing() => return false,
             Some(_) if message.is_none() => return false,
             _ => {}
         }
         self.status = Some(ProgramStatus { state: State::Notice, app: None, message });
+        self.status_since = Instant::now();
+        true
+    }
+
+    /// Marks the terminal until the user has seen that a long command ended. Returns whether it did.
+    fn finish(&mut self, Finished { command, has_failed, took }: Finished) -> bool {
+        // What the program said itself tells more.
+        if self.status.as_ref().is_some_and(|status| status.state == State::Notice && status.message.is_some()) {
+            return false;
+        }
+        let command = if command.is_empty() { "A command".to_string() } else { command };
+        let state = if has_failed { State::Failed } else { State::Finished };
+        self.status = Some(ProgramStatus { state, app: None, message: Some(format!("{command}, {}", length(took))) });
         self.status_since = Instant::now();
         true
     }
@@ -339,7 +356,7 @@ impl Pane {
                 status.state = State::Idle;
                 true
             }
-            Some(status) if status.state == State::Notice => {
+            Some(status) if status.state.is_passing() => {
                 self.status = None;
                 true
             }
@@ -360,7 +377,7 @@ impl Pane {
         if program.is_none() {
             shell.forget_status();
             // A message can be the last thing a program does.
-            self.status.take_if(|status| status.state != State::Notice);
+            self.status.take_if(|status| !status.state.is_passing());
         }
         // A host that was just picked counts, so the sidebar does not change twice.
         let command = shell.running_command();
@@ -708,6 +725,16 @@ impl Pane {
             mouse::Shape::Pointer => Cursor::Pointer,
             _ => Cursor::Default,
         }
+    }
+}
+
+/// A time in words, with at most two units.
+fn length(time: Duration) -> String {
+    let seconds = time.as_secs();
+    match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
+        (0, 0, seconds) => format!("{seconds} s"),
+        (0, minutes, seconds) => format!("{minutes} min {seconds} s"),
+        (hours, minutes, _) => format!("{hours} h {minutes} min"),
     }
 }
 

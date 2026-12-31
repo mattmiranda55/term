@@ -110,7 +110,7 @@ impl Session {
 
     pub fn spoken_name(&self) -> String {
         match (&self.status, self.kind) {
-            (Some(status), _) if status.state == State::Notice => format!("{}, {}", self.name, status.label()),
+            (Some(status), _) if status.state.is_passing() => format!("{}, {}", self.name, status.label()),
             (Some(status), _) => format!("{}, {} {}", self.name, status.app_name(), status.label()),
             (None, Kind::Ready) => self.name.clone(),
             (None, Kind::Running) => format!("{}, running {}", self.name, self.detail),
@@ -125,7 +125,8 @@ impl ProgramStatus {
             State::Idle | State::Done => colors.open,
             State::Working => colors.running,
             State::Notice | State::Blocked => colors.attention,
-            State::Error => colors.failed,
+            State::Finished => colors.open,
+            State::Failed | State::Error => colors.failed,
         }
     }
 
@@ -136,6 +137,8 @@ impl ProgramStatus {
             State::Done => "done",
             State::Notice if self.message.is_some() => "message",
             State::Notice => "bell",
+            State::Finished => "finished",
+            State::Failed => "failed",
             State::Blocked => "needs you",
             State::Error => "stopped",
         }

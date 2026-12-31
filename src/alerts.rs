@@ -40,6 +40,11 @@ impl Alert {
             let body = status.message.clone().filter(|_| preferences.alerts_for_messages)?;
             return Some(Alert { title: place, body });
         }
+        if matches!(status.state, State::Finished | State::Failed) {
+            let what = status.message.as_deref().unwrap_or_default();
+            let title = format!("Command {}", status.label());
+            return preferences.alerts_for_commands.then(|| Alert { title, body: format!("{place}\n{what}") });
+        }
         let title = match status.state {
             State::Blocked if preferences.alerts_when_needed => format!("{name} needs you"),
             State::Error if preferences.alerts_when_needed => format!("{name} stopped with an error"),

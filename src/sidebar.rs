@@ -391,7 +391,7 @@ fn session_row(term: &Term, window: &Window, group: &Group, id: PaneId) -> El {
     let news = status.filter(|status| status.is_news());
     // What the program is waiting for, or the message it sent.
     let request = status
-        .filter(|status| matches!(status.state, State::Notice | State::Blocked))
+        .filter(|status| matches!(status.state, State::Notice | State::Finished | State::Failed | State::Blocked))
         .and_then(|status| status.message.clone());
     let name = if session.name == group.name { "~" } else { &session.name };
     let name_color = if session.kind == Kind::Remote { colors.machine(session.machine_color) } else { colors.text };

@@ -68,6 +68,14 @@ pub fn command(shell: Option<&str>) -> CommandBuilder {
     }
 }
 
+/// The program that `command` starts.
+pub fn path(shell: Option<&str>) -> String {
+    match shell.filter(|shell| can_start(shell)) {
+        Some(shell) => shell.to_string(),
+        None => CommandBuilder::new_default_prog().get_shell(),
+    }
+}
+
 /// The keys that remove what is typed at the prompt.
 pub fn clear_prompt(shell: Option<&str>) -> &'static str {
     #[cfg(windows)]

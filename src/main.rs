@@ -22,6 +22,7 @@ mod pane;
 mod preferences;
 mod process;
 mod reconnect;
+mod reports;
 mod saved;
 mod search;
 mod session;
