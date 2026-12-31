@@ -8,7 +8,7 @@ Build it from the repository root:
 scripts/build-rune.sh
 ```
 
-Open it. No window or Dock icon appears:
+Open it. No window appears until you press the shortcut:
 
 ```bash
 open "build/Term Rune.app"
