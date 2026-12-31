@@ -22,6 +22,11 @@ final class Overlay: NSObject, NSWindowDelegate, TabHost {
     private var panes: [PaneView] { tabs.flatMap(\.panes) }
     var sessions: [any TerminalSession] { panes.map(\.session) }
     var isFocused: Bool { panel.isKeyWindow }
+    /// Every session, up to date.
+    var items: [SessionItem] {
+        updateStrip()
+        return list.items
+    }
 
     init(
         machineName: @escaping (SSHTarget) -> String,

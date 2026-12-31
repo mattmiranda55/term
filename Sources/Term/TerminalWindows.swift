@@ -42,11 +42,20 @@ final class TerminalWindows {
         place(tab, beside: pane, on: sideBySide ? .right : .down)
     }
 
-    /// Every session in every window, this window's first, then every machine that can be connected to.
-    func jumpEntries(from window: TerminalWindow) -> [JumpEntry] {
+    /// Every session in every window, up to date.
+    var items: [SessionItem] {
         for window in all { window.updateList() }
-        let windows = [window] + all.filter { $0 !== window }
-        let sessions = windows.flatMap(\.list.items).map { item in
+        return all.flatMap(\.list.items)
+    }
+
+    /// Every session in every window, then every machine that can be connected to. Sessions that need the user come
+    /// first, then this window's.
+    func jumpEntries(from window: TerminalWindow) -> [JumpEntry] {
+        let items = items
+        let waiting = items.waiting
+        let others = (window.list.items + items.filter { $0.pane.tab?.window !== window })
+            .filter { item in !waiting.contains { $0.pane === item.pane } }
+        let sessions = (waiting + others).map { item in
             JumpEntry(
                 name: item.name, detail: item.detail,
                 place: item.target.map(sshProfiles.machineName) ?? "This Mac", color: item.color

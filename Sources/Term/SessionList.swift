@@ -91,6 +91,19 @@ extension ProgramStatus.State {
     }
 }
 
+extension [SessionItem] {
+    /// The sessions with something for the user, in the order to visit them: the most urgent first, then the one that
+    /// has waited longest. Starts after the one the user is in, so going to the first one again and again visits all.
+    @MainActor var waiting: [SessionItem] {
+        let sorted = filter { $0.status?.isNews == true }.sorted {
+            let (a, b) = ($0.status!.state.urgency, $1.status!.state.urgency)
+            return a == b ? $0.pane.statusSince < $1.pane.statusSince : a > b
+        }
+        guard let current = sorted.firstIndex(where: \.pane.hasKeyboard) else { return sorted }
+        return Array(sorted[(current + 1)...] + sorted[...current])
+    }
+}
+
 /// The terminals in one window or in the overlay.
 @MainActor
 @Observable

@@ -7,6 +7,7 @@ final class PaneView: NSView {
     let session: any TerminalSession
     /// What the running program says it is doing. Nil when it does not say.
     private(set) var status: ProgramStatus?
+    private(set) var statusSince = Date.now
     private(set) var title: String
     private let connectionName: String?
     /// The host picked in the sidebar, until ssh starts or has had long enough to.
@@ -50,8 +51,11 @@ final class PaneView: NSView {
     /// Whether the user is looking at this terminal.
     private var isInView: Bool { window?.isKeyWindow == true && !isHiddenOrHasHiddenAncestor }
 
+    var hasKeyboard: Bool { window?.isKeyWindow == true && window?.firstResponder === session.view }
+
     private func statusChanged(to new: ProgramStatus?) {
         guard new != status else { return }
+        if new?.state != status?.state { statusSince = .now }
         status = new
         Alerts.shared.remove(id)
         guard let tab, let host = tab.host else { return }

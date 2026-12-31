@@ -17,7 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var engine: (any TerminalEngine)!
     private var overlay: Overlay!
     private lazy var windows = TerminalWindows { [unowned self] in makeSession(input: $0) }
-    private var hotKey: HotKey!
+    private var overlayKey: HotKey!
+    private var waitingKey: HotKey!
     private var statusItem: NSStatusItem!
     private var settingsWindow: NSWindow?
 
@@ -31,17 +32,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 machineName: windows.sshProfiles.machineName,
                 makeSession: { [unowned self] in makeSession(input: nil) },
                 popOut: { [unowned self] in windows.adopt($0) })
-            hotKey = try HotKey(keyCode: kVK_ANSI_Grave, modifiers: cmdKey) { [self] in toggleOverlay() }
+            overlayKey = try HotKey(keyCode: kVK_ANSI_Grave, modifiers: cmdKey) { [self] in toggleOverlay() }
+            waitingKey = try HotKey(keyCode: kVK_ANSI_Grave, modifiers: cmdKey | shiftKey) { [self] in showWaiting() }
         } catch {
             fatalError("Term could not start: \(error)")
         }
 
         Alerts.shared.onClick = { [self] id in
-            if let pane = overlay.pane(id) {
-                overlay.show(pane)
-            } else if let pane = windows.pane(id) {
-                windows.show(pane)
-            }
+            if let pane = overlay.pane(id) ?? windows.pane(id) { show(pane) }
         }
         Look.shared.onChange = { [self] in lookChanged() }
 
@@ -136,6 +134,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         overlay.toggle()
     }
 
+    private func show(_ pane: PaneView) {
+        if pane.tab?.window == nil { overlay.show(pane) } else { windows.show(pane) }
+    }
+
+    private var waiting: [SessionItem] { (overlay.items + windows.items).waiting }
+
+    /// Goes to the session that most needs the user, or to the next one when already there.
+    @objc private func showWaiting() {
+        guard let pane = waiting.first?.pane, !pane.hasKeyboard else {
+            NSSound.beep()
+            return
+        }
+        show(pane)
+    }
+
     /// Shows an alert and returns nil on failure, because other shells may still be running.
     private func makeSession(input: String?) -> (any TerminalSession)? {
         do {
@@ -205,6 +218,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// The overlay has no splits or sidebar, so these keys must not change a window behind it.
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(showWaiting) { return !waiting.isEmpty }
         let windowActions = [
             #selector(splitRight), #selector(splitDown), #selector(moveFocus), #selector(toggleSidebar),
             #selector(jump),
@@ -227,6 +241,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let menu = NSMenu()
         menu.addItem(withTitle: "New Window", action: #selector(newWindow), keyEquivalent: "")
         menu.addItem(withTitle: "Show or Hide Overlay", action: #selector(toggleOverlay), keyEquivalent: "")
+        menu.addItem(withTitle: "Go to Waiting Session", action: #selector(showWaiting), keyEquivalent: "")
         menu.addItem(withTitle: "Settings...", action: #selector(showSettings), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Term", action: #selector(NSApplication.terminate), keyEquivalent: "")
@@ -257,6 +272,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let window = NSMenu(title: "Window")
         window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize), keyEquivalent: "m")
         window.addItem(withTitle: "Jump to...", action: #selector(jump), keyEquivalent: "k")
+        // The key only shows here. It works in every app, so it never reaches the menu.
+        let waiting = window.addItem(
+            withTitle: "Go to Waiting Session", action: #selector(showWaiting), keyEquivalent: "`")
+        waiting.keyEquivalentModifierMask = [.command, .shift]
         let sidebar = window.addItem(
             withTitle: "Show or Hide Sidebar", action: #selector(toggleSidebar), keyEquivalent: "s")
         sidebar.keyEquivalentModifierMask = [.command, .control]
