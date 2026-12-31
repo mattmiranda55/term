@@ -120,7 +120,7 @@ impl Term {
         }
     }
 
-    fn id(&mut self) -> u64 {
+    pub fn id(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
     }
@@ -823,6 +823,7 @@ impl Term {
                 self.new_tab(key, start);
             }
             Command::Split(_) | Command::Focus(_) | Command::Jump | Command::Sidebar | Command::SaveLayout
+            | Command::SendToOverlay
                 if is_overlay => {}
             Command::SaveLayout => self.name_layout(key, tx),
             Command::Layout(index) => self.open_layout(key, index),
@@ -853,6 +854,7 @@ impl Term {
             }),
             Command::SelectAll => self.panes.get_mut(&pane).unwrap().select_all(),
             Command::Clear => self.panes.get_mut(&pane).unwrap().clear(),
+            Command::SendToOverlay => self.send_to_overlay(tab.id, tx),
             Command::Reconnect => self.reconnect(pane),
             Command::Find => self.open_find(key, tx),
             Command::FindNext(is_older) => self.find_next(key, is_older, tx),

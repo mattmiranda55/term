@@ -125,3 +125,45 @@ fn it_moves_out_of_the_edge_and_back() {
     assert!(desk.runtime.state.reveal.is_none());
     assert!(desk.has("resize-height"));
 }
+
+#[test]
+fn a_tab_can_move_to_the_overlay() {
+    let mut desk = Desk::new();
+    desk.command('t', false);
+    desk.command('d', false);
+    desk.press(Key::Command('o'), true, false);
+    // One tab stays, and the split tab became two tabs because the overlay has no splits.
+    let term = &desk.runtime.state;
+    let shown = |term: &crate::app::Term| term.overlay.tabs.iter().map(|tab| tab.panes()).collect::<Vec<_>>();
+    assert_eq!((term.windows[0].tabs.len(), shown(term).len(), term.overlay.selected_index()), (1, 2, 1));
+    assert!(shown(term).iter().all(|panes| panes.len() == 1) && term.is_overlay_open);
+    desk.typed(2);
+    desk.with(|window| window.window_focus(false));
+    desk.key = OVERLAY.to_string();
+    desk.runtime.window_focus(true);
+    show(&mut desk);
+    desk.type_text("ls");
+    assert_eq!(desk.typed(2), "ls", "the same shell still runs");
+    desk.press(Key::Command('o'), true, false);
+    assert_eq!(names(&desk).len(), 2, "it is there already");
+}
+
+#[test]
+fn the_last_tab_of_a_window_can_move_to_the_overlay() {
+    let mut desk = Desk::new();
+    let saved = {
+        let term = &desk.runtime.state;
+        term.save_tab(&term.windows[0].tabs[0])
+    };
+    desk.runtime.state.unopened_overlay = Some(crate::saved::SavedWindow {
+        tabs: vec![saved],
+        selected: 0,
+        has_sidebar: false,
+        frame: None,
+    });
+    desk.press(Key::Command('o'), true, false);
+    let term = &desk.runtime.state;
+    assert!(term.windows.is_empty() && term.unopened_overlay.is_none());
+    // The tab that the overlay had the last time is still there.
+    assert_eq!((term.overlay.tabs.len(), term.overlay.selected_index()), (2, 1));
+}

@@ -14,7 +14,7 @@ use crate::reconnect;
 use crate::pane::{self, PADDING};
 use crate::session::Kind;
 use crate::system;
-use crate::tabs::{Rect, Tab};
+use crate::tabs::{Rect, Tab, TabId};
 
 /// Until the user resizes it.
 pub const SIZE: (f32, f32) = (650.0, 240.0);
@@ -226,6 +226,24 @@ impl Term {
             let position = self.next_position();
             self.open_window(tab, position, None);
         }
+    }
+
+    /// Moves a tab out of its window. Its shells keep running. The overlay has no splits, so each becomes a tab.
+    pub fn send_to_overlay(&mut self, id: TabId, tx: &mut Tx) {
+        // The tabs from the last time come first, as if the overlay had been open.
+        if self.unopened_overlay.is_some() {
+            self.fill_overlay();
+        }
+        let Some(tab) = self.take_tab(id, tx) else { return };
+        for pane in tab.panes() {
+            let id = self.id();
+            self.overlay.tabs.push(Tab::new(id, pane));
+            if pane == tab.focused {
+                self.overlay.selected = id;
+            }
+        }
+        self.settle();
+        self.show_overlay(tx);
     }
 
     /// Drags an edge or a corner. `side` tells which way is outward: 0, 1 or -1 for each direction.

@@ -26,6 +26,8 @@ pub enum Command {
     PreviousTab,
     NextTab,
     Focus(Direction),
+    /// Moves the tab out of its window.
+    SendToOverlay,
     /// Counted from 0.
     Tab(usize),
     SaveLayout,
@@ -99,6 +101,7 @@ pub fn find(event: &KeyEvent, base: Option<char>) -> Option<Command> {
         ('k', false) => Command::Jump,
         ('k', true) => Command::Clear,
         ('s', true) => Command::SaveLayout,
+        ('o', true) => Command::SendToOverlay,
         ('r', false) => Command::Reconnect,
         ('s', false) if !is_mac => Command::Sidebar,
         ('m', false) if is_mac => Command::Minimize,
@@ -139,6 +142,7 @@ pub fn menu_items() -> Vec<MenuItem<Term>> {
         item("Edit", "Find Next", "cmd+g", Command::FindNext(true)),
         item("Edit", "Find Previous", "cmd+shift+g", Command::FindNext(false)),
         item("Window", "Go to Waiting Session", overlay::WAITING_SHORTCUT, Command::Waiting),
+        item("Window", "Send Tab to Overlay", "cmd+shift+o", Command::SendToOverlay),
         item("Window", "Show Previous Tab", "cmd+shift+[", Command::PreviousTab),
         item("Window", "Show Next Tab", "cmd+shift+]", Command::NextTab),
         item("Window", "Focus Split Left", "cmd+option+left", Command::Focus(Direction::Left)),
