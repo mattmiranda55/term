@@ -2,12 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use rune::{Color, Cursor, Cx, Drag, El, Phase, Tx, WindowHandle, el};
+use rune::{Color, Cursor, Cx, Drag, El, Phase, TextEdit, Tx, WindowHandle, el};
 
 use crate::app::Term;
 use crate::drag::{self, Dragged, Spot};
 use crate::find::{self, Find};
 use crate::jump::{self, Jump};
+use crate::layouts;
 use crate::pane::{self, PADDING, Pane};
 use crate::sidebar;
 use crate::tabbar;
@@ -45,6 +46,8 @@ pub struct Window {
     pub is_visible: bool,
     pub jump: Option<Jump>,
     pub find: Option<Find>,
+    /// The name for a layout that is about to be saved.
+    pub layout_name: Option<TextEdit>,
 }
 
 impl Window {
@@ -64,6 +67,7 @@ impl Window {
             is_visible: true,
             jump: None,
             find: None,
+            layout_name: None,
         }
     }
 
@@ -79,7 +83,7 @@ impl Window {
 
     /// Whether a text field over the terminals has the keyboard.
     pub fn has_field(&self) -> bool {
-        self.jump.is_some() || self.find.as_ref().is_some_and(|find| find.has_keyboard)
+        self.jump.is_some() || self.layout_name.is_some() || self.find.as_ref().is_some_and(|find| find.has_keyboard)
     }
 
     pub fn contains(&self, pane: PaneId) -> bool {
@@ -142,6 +146,9 @@ pub fn view(term: &Term, cx: &mut Cx<Term>) -> El {
     };
     if let Some(jump) = &window.jump {
         content = content.child(jump::view(term, &key, jump));
+    }
+    if let Some(name) = &window.layout_name {
+        content = content.child(layouts::view(term, &key, name));
     }
     let mut layer = Vec::new();
     sidebar::editor(term, &key, &mut layer);

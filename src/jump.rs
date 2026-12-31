@@ -5,8 +5,10 @@ use rune_kit_core::{Kit, TextInput};
 
 use crate::app::Term;
 use crate::icons;
+use crate::layouts;
 use crate::machines::Connection;
 use crate::tabs::PaneId;
+use crate::theme::Colors;
 
 const WIDTH: f32 = 420.0;
 const ROW: f32 = 32.0;
@@ -24,7 +26,7 @@ pub struct Entry {
     name: String,
     detail: String,
     place: String,
-    /// None for a machine.
+    /// None for a layout or a machine.
     color: Option<Color>,
     action: Action,
 }
@@ -32,6 +34,8 @@ pub struct Entry {
 #[derive(Clone, Debug)]
 enum Action {
     Go(PaneId),
+    /// Counted from 0.
+    Layout(usize),
     Connect(Connection),
 }
 
@@ -63,6 +67,7 @@ impl Term {
     pub fn open_jump(&mut self, key: &str) {
         let entries = self.jump_entries(key);
         if let Some(window) = self.window_mut(key) {
+            window.layout_name = None;
             window.jump = Some(Jump { query: TextEdit::new(""), index: 0, entries });
         }
         self.settle();
@@ -75,7 +80,7 @@ impl Term {
         self.settle();
     }
 
-    /// Sessions that need the user, then the ones in this window, then the rest, then every machine.
+    /// Sessions that need the user, then the ones in this window, then the rest, then layouts, then every machine.
     fn jump_entries(&self, key: &str) -> Vec<Entry> {
         let mut panes = self.waiting();
         let mut windows: Vec<_> = self.windows.iter().collect();
@@ -96,6 +101,13 @@ impl Term {
                 action: Action::Go(pane),
             }
         });
+        let layouts = self.preferences.layouts.iter().enumerate().map(|(index, layout)| Entry {
+            name: format!("Open {}", layout.name),
+            detail: self.layout_places(&layout.tab),
+            place: layouts::shortcut(index).unwrap_or_default(),
+            color: None,
+            action: Action::Layout(index),
+        });
         let machines = self.machines.all.iter().flat_map(|machine| {
             machine.logins.iter().filter(|login| !login.is_hidden).map(|login| Entry {
                 name: format!("Connect to {}", machine.name),
@@ -105,7 +117,7 @@ impl Term {
                 action: Action::Connect(login.connection.clone()),
             })
         });
-        sessions.chain(machines).collect()
+        sessions.chain(layouts).chain(machines).collect()
     }
 
     fn jump_key(&mut self, key: &str, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -132,6 +144,7 @@ impl Term {
         self.close_jump(key);
         match entry.action {
             Action::Go(pane) => self.show_pane(pane, tx),
+            Action::Layout(index) => self.open_layout(key, index),
             Action::Connect(connection) => self.connect(key, connection, false),
         }
     }
@@ -145,8 +158,8 @@ pub fn view(term: &Term, key: &str, jump: &Jump) -> El {
     let matches = jump.matches();
     let (window, field, cancel) = (key.to_string(), key.to_string(), key.to_string());
     let input = TextInput::new(&jump.query)
-        .label("Jump to a session or machine")
-        .placeholder("Jump to a session or machine")
+        .label("Jump to a session, layout or machine")
+        .placeholder("Jump to a session, layout or machine")
         .plain()
         .text_style(TextStyle::new(14.0, 400.0))
         .height(32.0)
@@ -176,8 +189,13 @@ pub fn view(term: &Term, key: &str, jump: &Jump) -> El {
             .scroll(ScrollSpec::default())
             .children(rows)
     };
+    panel(colors, "jump", vec![input, list], move |term| term.close_jump(&cancel))
+}
+
+/// A panel near the top of the window. A press outside closes it.
+pub fn panel(colors: &Colors, key: &'static str, parts: Vec<El>, close: impl Fn(&mut Term) + 'static) -> El {
     let panel = col()
-        .key("jump")
+        .key(key)
         .w_full()
         .max_w(WIDTH)
         .padding(8.0)
@@ -188,22 +206,22 @@ pub fn view(term: &Term, key: &str, jump: &Jump) -> El {
         .shadow(8.0, 18.0, Color::srgb(0).alpha(0.35))
         // A press in the box must not reach what closes it.
         .on_press(|_: &mut Term, _: &mut Tx| {})
-        .child(input)
-        .child(list);
-    el().key("jump-back")
+        .children(parts);
+    el().key(format!("{key}-back"))
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
-        .on_press(move |term: &mut Term, _: &mut Tx| term.close_jump(&cancel))
+        .on_press(move |term: &mut Term, _: &mut Tx| close(term))
         .child(row().w_full().padding(16.0).justify_center().items_start().child(panel))
 }
 
 fn entry_row(term: &Term, key: &str, index: usize, entry: &Entry, is_selected: bool) -> El {
     let colors = &term.colors;
     let small = TextStyle::new(11.0, 400.0);
-    let marker = match entry.color {
-        Some(color) => el().size(6.0, 6.0).radius(3.0).fill(color),
-        None => icon(&icons::CONNECT, 10.0).color(colors.secondary_text),
+    let marker = match (entry.color, &entry.action) {
+        (Some(color), _) => el().size(6.0, 6.0).radius(3.0).fill(color),
+        (None, Action::Layout(_)) => icon(&icons::LAYOUT, 11.0).color(colors.secondary_text),
+        (None, _) => icon(&icons::CONNECT, 10.0).color(colors.secondary_text),
     };
     let words = |words: &str, font| text(words).font(font).color(colors.secondary_text).truncate_middle().min_w(0.0);
     let (hovered, pressed, chosen) = (key.to_string(), key.to_string(), entry.clone());

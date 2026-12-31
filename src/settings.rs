@@ -14,6 +14,7 @@ use crate::app::Term;
 use crate::commands::{self, Command};
 use crate::icons;
 use crate::layout::Edge;
+use crate::layouts;
 use crate::preferences::Preferences;
 use crate::system;
 use crate::theme::{CursorShape, Look, THEMES, Theme};
@@ -53,7 +54,7 @@ impl Default for Page {
     }
 }
 
-#[cfg(debug_assertions)]
+#[cfg(any(test, debug_assertions))]
 impl Page {
     pub fn show_tab(&mut self, tab: usize) {
         self.tab = tab;
@@ -198,9 +199,10 @@ pub fn view(term: &Term, cx: &mut Cx<Term>) -> El {
     let sections = match term.page.tab {
         0 => appearance(term, k, &mut layer),
         1 => overlay(term, k),
+        2 => saved_layouts(term, k),
         _ => general(term, k),
     };
-    let tabs = SegmentedControl::new(&["Appearance", "Overlay", "General"], Some(term.page.tab))
+    let tabs = SegmentedControl::new(&["Appearance", "Overlay", "Layouts", "General"], Some(term.page.tab))
         .key("tabs")
         .label("Settings")
         .as_tabs()
@@ -496,6 +498,25 @@ fn make_room(term: &Term, k: &Kit) -> Vec<El> {
         rows.push(line(k, "Make room needs permission", "Allow Term under Accessibility.", open.build(k)));
     }
     rows
+}
+
+// Layouts
+
+fn saved_layouts(term: &Term, k: &Kit) -> Vec<El> {
+    let how = "Set up a tab the way you want it, then pick Save Tab as Layout in the Shell menu. \
+               Saving with the same name again replaces a layout.";
+    let mut rows = vec![text(how).font(k.ty.small).color(k.c.text_muted).w_full().wrap().py(12.0)];
+    for (index, layout) in term.preferences.layouts.iter().enumerate() {
+        let keys = text(layouts::shortcut(index).unwrap_or_default()).font(k.ty.ui).color(k.c.text_muted);
+        let remove = IconButton::new(&icons::CLOSE)
+            .help(format!("Remove {}", layout.name))
+            .on_press(move |term: &mut Term, _: &mut Tx| term.remove_layout(index))
+            .build(k)
+            .key(format!("remove-layout-{index}"));
+        let control = row().gap(10.0).items_center().child(keys).child(remove);
+        rows.push(line(k, &layout.name, &term.layout_places(&layout.tab), control));
+    }
+    vec![section(k, "", rows)]
 }
 
 // General

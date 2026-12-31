@@ -32,6 +32,13 @@ pub struct SavedWindow {
     pub frame: Option<Frame>,
 }
 
+/// A tab that the user saved under a name.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedLayout {
+    pub name: String,
+    pub tab: SavedTab,
+}
+
 fn object<const N: usize>(entries: [(&str, Result<Value, String>); N]) -> Result<Value, String> {
     let entries = entries.into_iter().map(|(name, value)| Ok((name.to_string(), value?)));
     Ok(Value::Object(entries.collect::<Result<_, String>>()?))
@@ -83,6 +90,18 @@ impl ToPrefsValue for SavedTab {
 impl FromPrefsValue for SavedTab {
     fn from_prefs_value(value: &Value) -> Option<Self> {
         Some(SavedTab { root: read(value, "terminals")?, focused: read(value, "focused")? })
+    }
+}
+
+impl ToPrefsValue for SavedLayout {
+    fn to_prefs_value(&self) -> Result<Value, String> {
+        object([("name", self.name.to_prefs_value()), ("tab", self.tab.to_prefs_value())])
+    }
+}
+
+impl FromPrefsValue for SavedLayout {
+    fn from_prefs_value(value: &Value) -> Option<Self> {
+        Some(SavedLayout { name: read(value, "name")?, tab: read(value, "tab")? })
     }
 }
 

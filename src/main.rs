@@ -7,6 +7,7 @@ mod icons;
 mod jump;
 mod keys;
 mod layout;
+mod layouts;
 mod link;
 #[cfg(target_os = "macos")]
 mod mac;

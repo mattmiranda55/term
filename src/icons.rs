@@ -45,3 +45,8 @@ pub static DOWN: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M3.5 5.5L8 10L12.5 5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
+pub static LAYOUT: Icon = Icon {
+    name: "layout",
+    view: 16.0,
+    body: r#"<rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 3V13M8 8H14" stroke="currentColor" stroke-width="1.4"/>"#,
+};

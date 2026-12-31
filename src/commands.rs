@@ -28,6 +28,9 @@ pub enum Command {
     Focus(Direction),
     /// Counted from 0.
     Tab(usize),
+    SaveLayout,
+    /// Counted from 0.
+    Layout(usize),
     Jump,
     Sidebar,
     /// Goes to the session that most needs the user.
@@ -56,10 +59,16 @@ pub fn find(event: &KeyEvent, base: Option<char>) -> Option<Command> {
         Key::Right if option => return Some(Command::Focus(Direction::Right)),
         Key::Up if option => return Some(Command::Focus(Direction::Up)),
         Key::Down if option => return Some(Command::Focus(Direction::Down)),
-        _ if is_mac && option => return None,
         Key::Command(letter) => letter.to_ascii_lowercase(),
         _ => return None,
     };
+    let number = base.or(Some(letter)).filter(|number| ('1'..='9').contains(number));
+    let number = number.map(|number| number as usize - '1' as usize);
+    match number {
+        Some(number) if option => return Some(Command::Layout(number)),
+        _ if is_mac && option => return None,
+        _ => {}
+    }
     // Shift can be held, because some keyboards need it for the plus sign.
     let types = |wanted: [char; 2]| wanted.contains(&letter) || base.is_some_and(|base| wanted.contains(&base));
     if types(['0', ')']) {
@@ -71,8 +80,8 @@ pub fn find(event: &KeyEvent, base: Option<char>) -> Option<Command> {
     if types(['=', '+']) {
         return Some(Command::LargerText);
     }
-    if let Some(number @ '1'..='9') = base.or(Some(letter)) {
-        return Some(Command::Tab(number as usize - '1' as usize));
+    if let Some(number) = number {
+        return Some(Command::Tab(number));
     }
     Some(match (letter, shift) {
         ('n', false) => Command::NewWindow,
@@ -88,6 +97,7 @@ pub fn find(event: &KeyEvent, base: Option<char>) -> Option<Command> {
         ('g', true) => Command::FindNext(false),
         ('k', false) => Command::Jump,
         ('k', true) => Command::Clear,
+        ('s', true) => Command::SaveLayout,
         ('s', false) if !is_mac => Command::Sidebar,
         ('m', false) if is_mac => Command::Minimize,
         ('[' | '{', _) if shift || !is_mac => Command::PreviousTab,
@@ -112,6 +122,8 @@ pub fn menu_items() -> Vec<MenuItem<Term>> {
         MenuItem::separator().menu("Shell"),
         item("Shell", "Split Right", "cmd+d", Command::Split(Direction::Right)),
         item("Shell", "Split Down", "cmd+shift+d", Command::Split(Direction::Down)),
+        MenuItem::separator().menu("Shell"),
+        item("Shell", "Save Tab as Layout...", "cmd+shift+s", Command::SaveLayout),
         item("View", "Show or Hide Sidebar", "cmd+ctrl+s", Command::Sidebar),
         item("View", "Jump to...", "cmd+k", Command::Jump),
         MenuItem::separator().menu("View"),

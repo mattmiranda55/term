@@ -162,7 +162,7 @@ pub fn capitalized(text: &str) -> String {
     letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect())
 }
 
-fn folder_name(path: &str) -> String {
+pub fn folder_name(path: &str) -> String {
     if std::env::home_dir().is_some_and(|home| home == Path::new(path)) { "~" } else { last_part(path) }.to_string()
 }
 

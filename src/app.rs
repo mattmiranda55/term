@@ -233,7 +233,7 @@ impl Term {
 
     // Opening again what was open
 
-    fn save_tab(&self, tab: &Tab) -> SavedTab {
+    pub fn save_tab(&self, tab: &Tab) -> SavedTab {
         let place = |pane: &PaneId| {
             let pane = &self.panes[pane];
             SavedPlace { folder: pane.folder(), target: pane.session.target.clone() }
@@ -243,7 +243,7 @@ impl Term {
     }
 
     /// Starts new shells in the same places. Programs that were running in them do not start again.
-    fn restore_tab(&mut self, saved: &SavedTab) -> Tab {
+    pub fn restore_tab(&mut self, saved: &SavedTab) -> Tab {
         let root = saved.root.map(&mut |place| {
             let connection = place.target.as_ref().and_then(|target| self.machines.connection(target));
             self.start_pane(Start { folder: place.folder.clone(), connection })
@@ -345,7 +345,7 @@ impl Term {
         self.follow_connection();
     }
 
-    fn follow_connection(&mut self) {
+    pub fn follow_connection(&mut self) {
         self.refresh_sessions();
         self.refresh_after(pane::CONNECTING);
         self.app.wake();
@@ -798,7 +798,10 @@ impl Term {
                 let start = Start { folder: self.panes[&pane].folder(), ..Start::default() };
                 self.new_tab(key, start);
             }
-            Command::Split(_) | Command::Focus(_) | Command::Jump | Command::Sidebar if is_overlay => {}
+            Command::Split(_) | Command::Focus(_) | Command::Jump | Command::Sidebar | Command::SaveLayout
+                if is_overlay => {}
+            Command::SaveLayout => self.name_layout(key, tx),
+            Command::Layout(index) => self.open_layout(key, index),
             Command::Split(side) => {
                 let pane = &self.panes[&pane];
                 let connection = pane.session.target.as_ref().and_then(|target| self.machines.connection(target));
@@ -1038,10 +1041,15 @@ pub fn app() -> App<Term> {
                 term.preferences.makes_room = true;
                 term.page.show_tab(1);
             }),
+            ("layout-name", |term| {
+                crate::sample(term);
+                term.windows[0].find = None;
+                term.windows[0].layout_name = Some(rune::TextEdit::new("server"));
+            }),
             ("general-settings", |term| {
                 crate::sample(term);
                 term.page.alerts_blocked = true;
-                term.page.show_tab(2);
+                term.page.show_tab(3);
             }),
         ],
         ..AppSpec::new("Term", overlay::SIZE, || unreachable!(), overlay::view)

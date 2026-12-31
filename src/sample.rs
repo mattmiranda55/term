@@ -6,6 +6,7 @@ use crate::app::Term;
 use crate::find::Find;
 use crate::machines::{Machines, Profile};
 use crate::pane::Pane;
+use crate::saved::SavedLayout;
 use crate::shell::Shell;
 use crate::tabs::Direction;
 
@@ -59,6 +60,10 @@ pub fn sample(term: &mut Term) {
         profile("database", "db.example.com", "admin"),
     ];
     term.machines = Machines::new(profiles, Default::default());
+
+    let tabs = [("website", &term.windows[0].tabs[0]), ("api", &term.windows[0].tabs[1])];
+    let layouts = tabs.map(|(name, tab)| SavedLayout { name: name.to_string(), tab: term.save_tab(tab) });
+    term.preferences.layouts = layouts.to_vec();
 
     let fifth = term.make_tab();
     let pane = fifth.focused;

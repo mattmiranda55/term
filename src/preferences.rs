@@ -10,7 +10,7 @@ use crate::layout::Edge;
 use crate::machines::Profile;
 use crate::make_room::SavedChange;
 use crate::overlay;
-use crate::saved::SavedWindow;
+use crate::saved::{SavedLayout, SavedWindow};
 use crate::system;
 use crate::tabs::Rect;
 use crate::theme::{CursorShape, Look};
@@ -51,6 +51,7 @@ pub struct Preferences {
     /// What to open again after a restart.
     pub open_windows: Vec<SavedWindow>,
     pub overlay_tabs: Option<SavedWindow>,
+    pub layouts: Vec<SavedLayout>,
     /// Why the last change was not saved.
     pub error: Option<String>,
 }
@@ -111,6 +112,7 @@ impl Preferences {
             frame: store.get("windowFrame"),
             open_windows: store.get("openWindows").unwrap_or_default(),
             overlay_tabs: store.get("overlayTabs"),
+            layouts: store.get("layouts").unwrap_or_default(),
             error: None,
             store,
         }
@@ -153,6 +155,7 @@ impl Preferences {
             frame,
             open_windows,
             overlay_tabs,
+            layouts,
             error: _,
         } = self;
         let changes: Vec<SavedRoom> = room_changes
@@ -184,6 +187,7 @@ impl Preferences {
         put(store, "hiddenSSHHosts", Some(hidden))?;
         put(store, "openWindows", Some(open_windows.clone()))?;
         put(store, "overlayTabs", overlay_tabs.clone())?;
+        put(store, "layouts", Some(layouts.clone()))?;
         put(store, "windowFrame", *frame)
     }
 }

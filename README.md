@@ -37,6 +37,7 @@ scripts/build-icon.swift
 - Cmd+T opens a tab and Cmd+N a window. Cmd+D splits to the right and Cmd+Shift+D below. New tabs and splits start in the folder you are in. A split of a terminal that is connected with ssh connects to the same machine. Cmd+W closes the terminal that has the keyboard.
 - Cmd+plus and Cmd+minus change the text size everywhere, and Cmd+0 puts it back.
 - Cmd+Shift+[ and ] and Cmd+1 to 9 switch tabs. Cmd+Option and an arrow key moves between splits.
+- Cmd+Shift+S saves the tab you are in as a layout: its splits, their sizes, the folder of each terminal and its ssh connection. Cmd+Option+1 to 9 opens a layout in a new tab, and Cmd+K finds it by name. The settings list them and can remove them.
 - Drag a tab along the row, onto a terminal, or out of the window. Drag the grip at the top of a terminal to move only that one.
 - After you quit, the next start opens the same windows, tabs and splits in the same folders, and connects ssh again. Programs do not start again, and old output is gone.
 - Closing the last window leaves the app running. Click the Dock icon to open one again.
