@@ -169,7 +169,7 @@ impl Pane {
         command.cwd(std::env::home_dir().unwrap());
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
-        command.env("TERM_PROGRAM", "term-rune");
+        command.env("TERM_PROGRAM", "term");
         self.shell = Some(Shell::start(self.size.0, self.size.1, self.style, command, self.wake.clone()));
         self.type_connection();
     }

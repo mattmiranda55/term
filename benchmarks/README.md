@@ -7,13 +7,7 @@ The other computer has to be a Mac with Apple silicon and macOS 26 or later.
 ## 1. Set up the computer
 
 1. Install Xcode from the App Store and open it once.
-2. Download the Metal Toolchain:
-
-   ```bash
-   xcodebuild -downloadComponent MetalToolchain
-   ```
-
-3. Install Zig 0.17 and the font Term uses:
+2. Install [rustup](https://rustup.rs), then Zig 0.17 and the font Term uses:
 
    ```bash
    brew install zig
@@ -23,12 +17,11 @@ The other computer has to be a Mac with Apple silicon and macOS 26 or later.
 
    If `zig version` does not start with `0.17`, the build may fail. This was built with 0.17.1.
 
-4. Clone and build. The first script downloads Ghostty and builds it, so it takes much longer than the second.
+3. Clone and build. The first build downloads Rune and the Rust version it needs, so it takes a while.
 
    ```bash
    git clone git@github.com:mattmiranda55/term.git
    cd term
-   scripts/build-ghostty.sh
    scripts/build-app.sh
    ```
 

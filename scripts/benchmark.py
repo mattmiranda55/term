@@ -21,12 +21,10 @@ SECONDS_TO_SWITCH = 8
 
 APPS = {
     "Term": ["/Term.app/Contents/MacOS/Term"],
-    "Term Rune": ["/Term Rune.app/Contents/MacOS/term-rune"],
     "iTerm2": ["/iTerm.app/Contents/", "/iTermServer"],
 }
 MAIN_PROGRAM = {
     "Term": "/Term.app/Contents/MacOS/Term",
-    "Term Rune": "/Term Rune.app/Contents/MacOS/term-rune",
     "iTerm2": "/iTerm.app/Contents/MacOS/iTerm2",
 }
 
@@ -296,7 +294,7 @@ def flood():
         while view:
             view = view[os.write(1, view):]
     elapsed = time.monotonic() - start
-    name = {"iTerm.app": "iTerm2", "ghostty": "Term", "term-rune": "Term Rune"}[os.environ["TERM_PROGRAM"]]
+    name = {"iTerm.app": "iTerm2", "term": "Term"}[os.environ["TERM_PROGRAM"]]
     speed = count * len(block) / elapsed / 1e6
     text = f"{name}: 100 MB in {elapsed:.2f} s, {speed:.0f} MB/s, {size.columns}x{size.lines} window"
     save(f"\nFlood, {text}\n")

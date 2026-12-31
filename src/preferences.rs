@@ -14,7 +14,7 @@ use crate::system;
 use crate::tabs::Rect;
 use crate::theme::{CursorShape, Look};
 
-const APP_ID: &str = "com.mattmiranda55.term.rune";
+const APP_ID: &str = "com.mattmiranda55.term";
 
 /// Where the last window was: its top left corner, its size, and the display's scale, in pixels.
 type Frame = (i32, i32, u32, u32, f64);

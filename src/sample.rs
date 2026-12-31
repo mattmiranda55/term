@@ -39,7 +39,7 @@ pub fn sample(term: &mut Term) {
     term.open_window(fourth, None, None);
     let pane = term.panes.get_mut(&pane).unwrap();
     pane.session.name = "term".to_string();
-    pane.session.detail = "rune-prototype".to_string();
+    pane.session.detail = "main".to_string();
     fill(pane);
     term.windows[1].is_focused = true;
     term.windows[1].has_sidebar = true;
@@ -69,7 +69,7 @@ fn fill(pane: &mut Pane) {
     let mut shell = Shell::screen(97, 26, pane.style, input);
     shell.write_to_screen(
         "\x1b[1;32mmatt@mac\x1b[0m \x1b[34m~/dev/term\x1b[0m $ ls\r\n\
-         \x1b[1;34mSources\x1b[0m  Package.swift  \x1b[3mREADME.md\x1b[0m  \x1b[4mlink\x1b[0m\r\n\
+         \x1b[1;34msrc\x1b[0m  Cargo.toml  \x1b[3mREADME.md\x1b[0m  \x1b[4mlink\x1b[0m\r\n\
          \x1b[41m red \x1b[42m green \x1b[44m blue \x1b[0m \x1b[7m inverse \x1b[0m \x1b[2mfaint\x1b[0m\r\n\
          \x1b[38;2;255;136;0mtrue color\x1b[0m  \x1b[38;5;201m256 color\x1b[0m\r\n\
          ┌──────┬──────┐\r\n│ 日本 │ café │\r\n└──────┴──────┘\r\n\

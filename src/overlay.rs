@@ -23,8 +23,8 @@ const CORNER: f32 = 14.0;
 /// How far from an edge the pointer can grab it, and from a corner.
 const REACH: f32 = 5.0;
 const CORNER_REACH: f32 = 14.0;
-pub const SHORTCUT: &str = "ctrl+`";
-pub const WAITING_SHORTCUT: &str = "ctrl+shift+`";
+pub const SHORTCUT: &str = if cfg!(target_os = "macos") { "cmd+`" } else { "ctrl+`" };
+pub const WAITING_SHORTCUT: &str = if cfg!(target_os = "macos") { "cmd+shift+`" } else { "ctrl+shift+`" };
 
 const SHOW: Duration = Duration::from_millis(220);
 const HIDE: Duration = Duration::from_millis(140);

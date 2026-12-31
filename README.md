@@ -1,71 +1,90 @@
 # term (working name)
 
-A personal macOS terminal with normal windows, plus an overlay that opens on top of whatever you are using.
+A personal macOS terminal with normal windows, plus an overlay that opens on top of whatever you are using. It is written in Rust with [Rune](https://github.com/anomalyco/rune), so that it can run on Windows later.
 
-## Decisions
-
-- Swift and AppKit, with libghostty as the terminal engine. SwiftTerm is the fallback if benchmarks go badly.
-- libghostty is pinned to `v1.4.0`, because its embedding API is internal and changes between releases.
-- Changes to libghostty live in `patches/` and are applied by `scripts/build-ghostty.sh`. Recheck them when upgrading Ghostty.
-- The overlay opens out of the notch, centered under the menu bar. It never becomes the active app, so the app behind it stays in front.
-- Term is a normal app that keeps running in the background when its windows are closed. The overlay and each window have their own shells.
-- With the sidebar open, a window lists its sessions there, grouped by machine. With it closed, the same sessions are tabs in the title bar.
-- Tabs use our own tab bar, because macOS tabs cannot be dropped onto a terminal to split it.
-- Sessions are named after their folder. The dot is green at a prompt, yellow while a program runs, and pink on another machine.
-- Claude Code tells Term whether it is working, needs you, or is done, through the program status messages (OSC 7501) that Ghostty reads but does not pass on without our patch. Nothing is installed in Claude Code, and any other program that sends them works too.
-- When a program needs you, its session says so and shows what it is asking. If you are not looking at that terminal, you also get a Mac notification, and clicking it takes you there. An alert when it finishes is off by default.
-- Cmd+Shift+` works in every app and goes to the session that most needs you: waiting for you first, then stopped with an error, then done. Press it again for the next one. It opens the overlay without leaving the app you are in, but a session in a window brings Term to the front and hides the overlay.
-- Cmd+K jumps to any session in any window, or connects to a machine. Sessions that need you are listed first. Cmd+Shift+K clears the terminal.
-- The overlay has its own tabs but no splits. A button turns the selected tab into a window with its shell still running.
-- A tab can be split into terminals side by side or stacked. Tabs and splits can be dragged into each other and between windows. Unfocused splits are dimmed.
-- The sidebar lists SSH profiles. It reads hosts from `~/.ssh/config` and never writes to it. Profiles added in Term are kept in its own settings, without passwords.
-- The sidebar groups logins that share a server address into one machine.
-- The sidebar starts closed. Sessions move to the machine they are on, including when `ssh` was typed by hand.
-- Connecting types `ssh` into a new local shell, so you are back at a local prompt when the connection ends.
-- Closing a window, tab or split ends its shell and everything running in it, including background jobs. Hiding the overlay does not, and Cmd+W only hides it when one tab is left.
-- Start at login is a setting, off by default. Started that way, Term opens no window.
-- The default look is plain gray with white text. Settings has 8 themes, custom background, text and cursor colors, the font and its size, and the cursor shape. The colors around the terminal are worked out from the theme.
-- Only the overlay is translucent. It has an opacity slider, blurs what is behind it, and stays on top when unfocused. Windows are solid.
-- Cmd+` opens or focuses the overlay, or hides it when it is already focused.
-- The overlay opens from the top, bottom, left or right of the screen. From the top it drops out of the notch.
-- Make room shrinks the window you are using to fit next to the overlay, with a gap you can change, and puts it back when the overlay hides. It is off by default and needs the Accessibility permission.
-- With make room on, an app you switch to takes the first window's place, and the first window stays behind it.
-
-## Benchmarks
-
-Term next to iTerm2 on a MacBook Air with an M5. Both windows were the same size and used the same font. 100% CPU is one full core, and lower is better.
-
-| Test | Term | iTerm2 |
-| --- | --- | --- |
-| Idle, focused | 0.02% CPU | 11% CPU |
-| Idle, unfocused | 0% CPU | 1.3% CPU |
-| Spinner, focused | 1.2% CPU | 17% CPU |
-| Steady output, focused | 2.1% CPU | 21% CPU |
-| Steady output, hidden | 0.3% CPU | 12% CPU |
-| Printing 100 MB of text | 0.28 s | 3.1 s |
-
-With a game running at 60 fps beside the terminal, neither one slowed it down: no slow frames with Term, iTerm2 or no terminal open. The game was limited to 60 fps, so this does not show what happens above that.
-
-iTerm2 used an everyday profile, not its defaults, and may do better with other settings. The full results are in [benchmarks/results.md](benchmarks/results.md), and the steps are in [benchmarks/README.md](benchmarks/README.md).
-
-## Prototype steps
-
-1. A shell in a window
-2. Confirm that idle and hidden terminals draw nothing
-3. Overlay, shortcut and opacity
-4. Make room for one window
-5. App switching and edge cases for make room
-6. Benchmarks against iTerm2
+The first version was written in Swift. It is on the `swift-app` branch and is no longer updated.
 
 ## Build
 
-Needs Xcode with the Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`) and Zig 0.17.
+Needs Xcode, [rustup](https://rustup.rs) and Zig 0.17. The first build downloads Rune.
 
 ```bash
-scripts/build-ghostty.sh
 scripts/build-app.sh
+```
+
+```bash
 open build/Term.app
 ```
+
+Quit the Swift version first if it is running. Both use Cmd+`.
+
+## Using it
+
+- Cmd+` opens the overlay, focuses it when another app has the keyboard, or hides it. It has its own tabs, and a button that turns a tab into a window.
+- Drag the free edges of the overlay to resize it. The settings choose the edge of the screen it opens from.
+- "Make room" in the overlay's settings shrinks the window you are using while the overlay is open. macOS asks for
+  Accessibility permission first. The build is signed without a certificate, so macOS can ask again after a rebuild.
+- Dragging selects text and copies it. A double click picks a word and a triple click a line. Option selects a rectangle, and Shift selects when a program has the mouse.
+- Cmd+C, Cmd+V and Cmd+A copy, paste and select all. Pasting text that could run a command asks first. Cmd+Shift+K clears the screen.
+- Cmd+click opens web and mail links.
+- Cmd+T opens a tab and Cmd+N a window. Cmd+D splits to the right and Cmd+Shift+D below. Cmd+W closes the terminal that has the keyboard.
+- Cmd+Shift+[ and ] and Cmd+1 to 9 switch tabs. Cmd+Option and an arrow key moves between splits.
+- Drag a tab along the row, onto a terminal, or out of the window. Drag the grip at the top of a terminal to move only that one.
+- Closing the last window leaves the app running. Click the Dock icon to open one again.
+- Cmd+Ctrl+S shows the sidebar: every session by machine, with buttons to connect to the hosts in `~/.ssh/config` and
+  to the machines you add. Right-click a machine for more.
+- Cmd+K jumps to a session or connects to a machine.
+- Cmd+Shift+` goes to the Claude Code session that most needs you, from any app. A session you are not looking at also
+  sends an alert when it needs you.
+- The icon in the menu bar opens a window, the overlay or the settings.
+- Cmd+, opens the settings: themes, your own colors, font, cursor, how the overlay looks, and start at login.
+- Cmd+Q quits.
+
+## Decisions
+
+- The overlay never becomes the active app, so the app behind it stays in front. From the top edge it drops out of the notch.
+- Only the overlay is translucent. Windows are solid.
+- Tabs are our own, because macOS tabs cannot be dropped onto a terminal to split it.
+- The sidebar reads hosts from `~/.ssh/config` and never writes to it. Machines added in Term are kept in its own settings, without passwords.
+- Connecting types `ssh` into a new local shell, so you are back at a local prompt when the connection ends.
+- Closing a window, tab or split ends its shell and everything running in it. Hiding the overlay does not.
+- Claude Code tells Term whether it is working, needs you or is done through the program status messages (OSC 7501). Nothing is installed in Claude Code, and any other program that sends them works too.
+- The app is signed ad hoc, never with a certificate.
+
+## Tests
+
+These run without opening a window.
+
+```bash
+cargo test
+```
+
+Time 100 MB of output, without drawing it:
+
+```bash
+cargo test --release speed -- --ignored --nocapture
+```
+
+Draw a sample screen to a file:
+
+```bash
+cargo run -- --scene sample --list-windows
+cargo run -- --window window-12 --snap build/window.png --scene sample --scale 2
+```
+
+## Left out
+
+"Make room" works on macOS only. On Windows its settings are hidden.
+
+## Parts
+
+- Rune at commit `d139a5f`, cloned into `vendor/rune` by the build script.
+- [libghostty-rs](https://github.com/uzaaft/libghostty-rs) for the terminal, which builds Ghostty's `libghostty-vt` with Zig 0.17.
+- [portable-pty](https://crates.io/crates/portable-pty) for the shell process.
+
+## Benchmarks
+
+The numbers in [benchmarks/results.md](benchmarks/results.md) compare the Swift version with iTerm2. The steps to repeat them for this version are in [benchmarks/README.md](benchmarks/README.md).
 
 ## Opening a downloaded copy
 

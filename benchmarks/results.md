@@ -1,5 +1,7 @@
 # Results
 
+Term in these results is the Swift version, which is on the `swift-app` branch.
+
 MacBook Air, Apple M5, macOS 27.3.1, plugged in, Low Power Mode off. Both windows were 80x25 on the same display, in Paper Mono 13.
 
 ## Term and iTerm2 side by side

@@ -9,7 +9,7 @@ use crate::commands::Command;
 const SIZE: u32 = 44;
 
 pub fn new(app: AppHandle<Term>) -> Tray {
-    let spec = TraySpec::new("com.mattmiranda55.term.rune", "Term", icon())
+    let spec = TraySpec::new("com.mattmiranda55.term", "Term", icon())
         .tooltip("Term")
         .menu(menu(false))
         .menu_on_primary_click(true);

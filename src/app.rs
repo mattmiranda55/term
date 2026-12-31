@@ -899,7 +899,7 @@ pub fn app() -> App<Term> {
                 term.page.show_tab(2);
             }),
         ],
-        ..AppSpec::new("Term Rune", overlay::SIZE, || unreachable!(), overlay::view)
+        ..AppSpec::new("Term", overlay::SIZE, || unreachable!(), overlay::view)
     })
     // Unlike `windowless`, this waits until the system has told how the app was started.
     .windowless_if(|_| true);
