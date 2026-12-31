@@ -1,6 +1,9 @@
 //! Screens for `--snap`, which draws to a file without opening a window.
 
+use rune::TextEdit;
+
 use crate::app::Term;
+use crate::find::Find;
 use crate::machines::{Machines, Profile};
 use crate::pane::Pane;
 use crate::shell::Shell;
@@ -28,6 +31,7 @@ pub fn sample(term: &mut Term) {
     window.selected = selected;
     window.is_focused = true;
     window.bar_width = 700.0;
+    window.find = Some(Find { query: TextEdit::new("re"), has_keyboard: true });
     for (pane, name) in term.panes.values_mut().zip(["term", "a folder with quite a long name", "term", "~", "api", "a folder with quite a long name"]) {
         pane.session.name = name.to_string();
         fill(pane);

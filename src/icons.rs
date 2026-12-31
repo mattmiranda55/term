@@ -35,3 +35,13 @@ pub static CONNECT: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M4.5 11.5L11.5 4.5M6 4.5H11.5V10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
+pub static UP: Icon = Icon {
+    name: "up",
+    view: 16.0,
+    body: r#"<path d="M3.5 10.5L8 6L12.5 10.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+pub static DOWN: Icon = Icon {
+    name: "down",
+    view: 16.0,
+    body: r#"<path d="M3.5 5.5L8 10L12.5 5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};

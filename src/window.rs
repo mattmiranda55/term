@@ -6,6 +6,7 @@ use rune::{Color, Cursor, Cx, Drag, El, Phase, Tx, WindowHandle, el};
 
 use crate::app::Term;
 use crate::drag::{self, Dragged, Spot};
+use crate::find::{self, Find};
 use crate::jump::{self, Jump};
 use crate::pane::{self, PADDING, Pane};
 use crate::sidebar;
@@ -43,6 +44,7 @@ pub struct Window {
     /// Whether any of it can be seen.
     pub is_visible: bool,
     pub jump: Option<Jump>,
+    pub find: Option<Find>,
 }
 
 impl Window {
@@ -61,6 +63,7 @@ impl Window {
             has_sidebar: false,
             is_visible: true,
             jump: None,
+            find: None,
         }
     }
 
@@ -72,6 +75,11 @@ impl Window {
     pub fn new_title(&self, panes: &BTreeMap<PaneId, Pane>) -> Option<String> {
         let title = panes[&self.selected_tab()?.focused].title();
         (title != self.title).then_some(title)
+    }
+
+    /// Whether a text field over the terminals has the keyboard.
+    pub fn has_field(&self) -> bool {
+        self.jump.is_some() || self.find.as_ref().is_some_and(|find| find.has_keyboard)
     }
 
     pub fn contains(&self, pane: PaneId) -> bool {
@@ -171,7 +179,9 @@ pub fn terminals(term: &Term, window: &Window, accent: Color) -> El {
         let place = el().key("drop").absolute(half.x - area.x, half.y - area.y).size(half.width, half.height);
         view = view.child(place.fill(accent.alpha(0.3)).a11y_hidden());
     }
-    view
+    let rect = tab.rect(tab.focused, area);
+    let place = Rect { x: rect.x - area.x, y: rect.y - area.y, ..rect };
+    view.children(find::bar(term, window, tab.focused, place))
 }
 
 fn terminal(term: &Term, window: &Window, tab: &Tab, id: PaneId, rect: Rect, is_split: bool) -> El {

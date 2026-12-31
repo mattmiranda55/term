@@ -264,6 +264,11 @@ pub struct ScreenColors {
 }
 
 impl ScreenColors {
+    /// For text that was found.
+    pub fn mark(&self) -> u32 {
+        self.palette[3]
+    }
+
     pub fn palette(&self) -> Palette {
         let mut palette = Palette::default();
         for (entry, color) in palette.0.iter_mut().zip(self.palette) {

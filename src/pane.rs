@@ -15,6 +15,7 @@ use rune::{
 use crate::keys::{self, Stroke};
 use crate::app::Term;
 use crate::machines::Connection;
+use crate::search::Finder;
 use crate::session::{Facts, Kind, Session};
 use crate::shell::{self, ProgramStatus, Shell, State, Style};
 use crate::ssh::Target;
@@ -200,7 +201,8 @@ impl Pane {
     /// Draws what the shell wrote. Returns whether anything changed.
     pub fn update(&mut self) -> bool {
         let Some(shell) = &mut self.shell else { return false };
-        let changed = shell.take_changed() | std::mem::take(&mut self.is_stale);
+        let is_searching = shell.finder.as_ref().is_some_and(|finder| !finder.is_done);
+        let changed = shell.take_changed() | std::mem::take(&mut self.is_stale) | is_searching;
         if changed {
             shell.update_rows();
             self.link = None;
@@ -378,6 +380,33 @@ impl Pane {
         }
     }
 
+    pub fn finder(&self) -> Option<&Finder> {
+        self.shell.as_ref()?.finder.as_ref()
+    }
+
+    /// Whether a search has more of the terminal to look through.
+    pub fn is_searching(&self) -> bool {
+        self.finder().is_some_and(|finder| !finder.is_done)
+    }
+
+    /// Marks a text in the terminal, or nothing when it is empty.
+    pub fn find(&mut self, text: &str) {
+        if let Some(shell) = &mut self.shell
+            && shell.find(text)
+        {
+            shell.update_rows();
+            (self.wake)();
+        }
+    }
+
+    pub fn find_next(&mut self, is_older: bool) {
+        let Some(shell) = &mut self.shell else { return };
+        if !shell.find_next(is_older) {
+            system::beep();
+        }
+        shell.update_rows();
+    }
+
     pub fn key_up(&mut self, event: &KeyEvent, tx: &mut Tx) {
         if let Some(shell) = &mut self.shell {
             let stroke = Stroke { action: Action::Release, base: tx.key_base(), option_is_alt: self.option_is_alt };
@@ -526,6 +555,12 @@ impl Pane {
             screen = screen.grid_caret(cursor.column, cursor.row);
         }
         let mut view = el().size(f32::from(shell.columns) * width, shell.rows.len() as f32 * height).child(screen);
+        for (index, mark) in shell.finder.iter().flat_map(|finder| &finder.marks).enumerate() {
+            let (x, y) = (f32::from(mark.first) * width, f32::from(mark.row) * height);
+            let place = el().key(format!("mark-{index}")).absolute(x, y);
+            let place = place.size(f32::from(mark.last - mark.first + 1) * width, height);
+            view = view.child(place.fill(Color::srgb(self.style.colors.mark()).alpha(0.4)).a11y_hidden());
+        }
         if let Some(link) = &self.link {
             for (row, first, last) in &link.cells {
                 let (x, y) = (f32::from(*first) * width, f32::from(*row + 1) * height - 2.0);
@@ -604,6 +639,7 @@ pub fn mouse_input(view: El, id: PaneId) -> El {
     view.pointer_buttons([PointerButton::Secondary, PointerButton::Middle])
         .on_drag(move |term: &mut Term, drag: &mut Drag, tx| {
             if drag.phase == Phase::Down {
+                term.leave_find(id, tx);
                 term.focus_pane(id);
             }
             if let Some(pane) = term.panes.get_mut(&id) {

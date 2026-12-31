@@ -68,6 +68,8 @@ pub struct Term {
     option_is_alt: bool,
     /// The tab that was selected when a drag of it began, while another one shows in its window.
     pub stepped_aside: Option<TabId>,
+    /// What the find bar last looked for.
+    pub last_find: String,
     next_id: u64,
     refresh_at: Option<Instant>,
 }
@@ -103,6 +105,7 @@ impl Term {
             has_waiting: false,
             option_is_alt: false,
             stepped_aside: None,
+            last_find: String::new(),
             next_id: 1,
             refresh_at: None,
         }
@@ -140,7 +143,7 @@ impl Term {
         self.all_windows().find(|window| window.is_focused)
     }
 
-    fn focused_pane(&mut self, key: &str) -> Option<&mut Pane> {
+    pub fn focused_pane(&mut self, key: &str) -> Option<&mut Pane> {
         let pane = self.window(key)?.selected_tab()?.focused;
         self.panes.get_mut(&pane)
     }
@@ -460,14 +463,17 @@ impl Term {
     pub fn settle(&mut self) {
         let editing = self.editor.as_ref().map(|editor| editor.window.clone());
         for window in std::iter::once(&mut self.overlay).chain(&mut self.windows) {
-            let has_keyboard = window.is_focused && window.jump.is_none() && editing.as_ref() != Some(&window.key);
+            let has_keyboard = window.is_focused && !window.has_field() && editing.as_ref() != Some(&window.key);
+            let query = window.find.as_ref().map_or("", |find| &find.query.text);
             for tab in &window.tabs {
                 let is_selected = tab.id == window.selected;
                 for (id, rect) in tab.layout(window.area).0 {
                     let pane = self.panes.get_mut(&id).unwrap();
-                    pane.set_focus(has_keyboard && is_selected && tab.focused == id);
+                    let is_focused = is_selected && tab.focused == id;
+                    pane.set_focus(has_keyboard && is_focused);
                     pane.resize((rect.width, rect.height));
                     pane.start();
+                    pane.find(if is_focused { query } else { "" });
                 }
             }
         }
@@ -539,6 +545,9 @@ impl Term {
         } else if has_news {
             self.refresh_after(REFRESH);
         }
+        if self.shown_panes().iter().any(|id| self.panes[id].is_searching()) {
+            tx.wake_after(FRAME);
+        }
         if self.panes.values().any(Pane::has_changed) {
             self.refresh_after(HIDDEN_REFRESH);
         }
@@ -599,7 +608,7 @@ impl Term {
 
     /// Whether a text field has taken the keyboard from the terminals.
     fn has_field(&self, key: &str) -> bool {
-        self.is_editing(key) || self.window(key).is_some_and(|window| window.jump.is_some())
+        self.is_editing(key) || self.window(key).is_some_and(Window::has_field)
     }
 
     fn key_up(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -702,6 +711,8 @@ impl Term {
             }),
             Command::SelectAll => self.panes.get_mut(&pane).unwrap().select_all(),
             Command::Clear => self.panes.get_mut(&pane).unwrap().clear(),
+            Command::Find => self.open_find(key, tx),
+            Command::FindNext(is_older) => self.find_next(key, is_older, tx),
             Command::LargerText => self.resize_font(1.0),
             Command::SmallerText => self.resize_font(-1.0),
             Command::NormalText => self.reset_font_size(),

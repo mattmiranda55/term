@@ -7,6 +7,7 @@ use rune::{Cursor, Cx, DisplayTarget, Drag, El, OverlayPlacement, Phase, SystemM
 
 use crate::app::{OVERLAY, Term};
 use crate::commands::Command;
+use crate::find;
 use crate::icons;
 use crate::layout::{Edge, Layout, SMALLEST_OVERLAY};
 use crate::pane::{self, PADDING};
@@ -295,6 +296,7 @@ pub fn view(term: &Term, cx: &mut Cx<Term>) -> El {
         let screen = pane::mouse_input(el().key("input").w_full().h_full(), tab.focused).px(PADDING.0).py(PADDING.1);
         let terminal = el().key(format!("pane-{}", tab.focused)).absolute(area.x, area.y).size(area.width, area.height);
         content = content.child(terminal.fill(pane.background().alpha(opacity)).child(screen.child(pane.view())));
+        content = content.children(find::bar(term, &term.overlay, tab.focused, area));
     }
     let mut panel = el().key("panel").absolute(x, y).size(width, height).corners(corners).clip_corners(corners);
     if term.preferences.blurs && opacity < 1.0 {

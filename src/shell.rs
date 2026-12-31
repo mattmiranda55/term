@@ -23,11 +23,15 @@ use libghostty_vt::{RenderState, Terminal, focus, mouse, paste};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use rune::{Color, GridRow, Span, TextStyle, Waker};
 
+use crate::search::Finder;
 use crate::theme::{CursorShape, ScreenColors};
 use crate::{link, process, theme, url};
 
 /// The reader stops here until the parser catches up, so fast output cannot fill memory.
 pub const MOST_WAITING: usize = 1 << 20;
+
+/// Bytes of old output that each terminal keeps, about 10,000 lines. Memory is used only as it fills up.
+const HISTORY: usize = 10_000_000;
 
 struct Screen(Terminal<'static>);
 
@@ -330,10 +334,12 @@ pub struct Shell {
     pub cursor: Option<Cursor>,
     /// Programs can change it, so it is not always the theme's.
     pub background: Color,
+    pub finder: Option<Finder>,
 }
 
 impl Drop for Shell {
     fn drop(&mut self) {
+        self.find("");
         self.shared.waiting.lock().unwrap().closed = true;
         self.shared.ready.notify_one();
         self.shared.taken.notify_one();
@@ -367,6 +373,7 @@ impl Shell {
             .and_then(|effects| effects.with_on_program_status())
             .and_then(|effects| effects.with_on_clipboard_write())
             .unwrap();
+        terminal.set_scrollback_max_bytes(Some(HISTORY)).unwrap();
         // A blinking cursor redraws forever, even when nothing changes.
         terminal.enable_default_cursor_blink(false).unwrap();
         set_colors(&mut terminal, &style);
@@ -398,6 +405,7 @@ impl Shell {
             rows: empty_rows(rows, style.text),
             cursor: None,
             background: Color::srgb(style.colors.background),
+            finder: None,
         }
     }
 
@@ -493,6 +501,9 @@ impl Shell {
     /// Rebuilds the rows that changed. The others keep their finished layout.
     pub fn update_rows(&mut self) {
         let screen = self.shared.screen.lock().unwrap();
+        if let Some(finder) = &mut self.finder {
+            finder.step(&screen.0, self.columns, self.rows.len());
+        }
         let snapshot = self.render.update(&screen.0).unwrap();
         let everything = matches!(snapshot.dirty().unwrap(), Dirty::Full) || std::mem::take(&mut self.is_stale);
         let colors = snapshot.colors().unwrap();
@@ -664,6 +675,28 @@ impl Shell {
         let column = (x / self.style.cell.0).clamp(0.0, f32::from(self.columns - 1));
         let row = (y / self.style.cell.1).clamp(0.0, self.rows.len() as f32 - 1.0);
         (column as u16, row as u16)
+    }
+
+    // Finding
+
+    /// Looks for a text, or stops when it is empty. Returns whether that is new.
+    pub fn find(&mut self, text: &str) -> bool {
+        if self.finder.as_ref().map_or("", |finder| &finder.text) == text {
+            return false;
+        }
+        let mut screen = self.shared.screen.lock().unwrap();
+        if text.is_empty() {
+            self.finder = None;
+        } else {
+            self.finder.get_or_insert_with(|| Finder::new(&screen.0)).look_for(text, &mut screen.0);
+        }
+        true
+    }
+
+    /// Goes to the next older or newer match. Returns false when there is none.
+    pub fn find_next(&mut self, is_older: bool) -> bool {
+        let screen = self.shared.screen.lock().unwrap();
+        self.finder.as_mut().is_some_and(|finder| finder.select(is_older, &screen.0))
     }
 
     // Selection

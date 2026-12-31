@@ -4,6 +4,7 @@ use rune::{ClipboardContent, Ime, Key, KeyEvent, Mods, PhysicalInput, PointerBut
 
 use super::desk::{COMMAND, Desk};
 use crate::pane::{PADDING, Pane};
+use crate::search::Mark;
 use crate::shell::{News, ProgramStatus, Shell, State};
 use crate::system::tests::{answer_with, asked};
 use crate::window;
@@ -289,4 +290,76 @@ fn a_new_look_changes_what_is_on_the_screen() {
     screen.shell().update_rows();
     assert!(!std::rc::Rc::ptr_eq(&screen.shell().rows[0], &before));
     assert_eq!(screen.shell().background, look.colors().background);
+}
+
+/// Presses a key with nothing but Shift held.
+fn press(screen: &mut Screen, key: Key, shift: bool) {
+    screen.desk.with(|window| window.key(KeyEvent { key, mods: Mods { shift, ..Mods::default() } }));
+    screen.desk.settle();
+}
+
+fn found(screen: &mut Screen) -> (Option<usize>, usize) {
+    let finder = screen.pane().finder().unwrap();
+    assert!(finder.is_done);
+    (finder.selected, finder.total)
+}
+
+#[test]
+fn find_goes_through_the_matches() {
+    let lines: String = (0..500).map(|line| format!("line {line} {}\r\n", if line % 100 == 7 { "Needle" } else { "" })).collect();
+    let mut screen = Screen::showing(&lines);
+    screen.command('f', false);
+    screen.desk.settle();
+    screen.desk.type_text("needle");
+    screen.desk.settle();
+    assert_eq!(found(&mut screen), (Some(0), 5));
+    assert_eq!(screen.pane().shell.as_ref().unwrap().selected_text().as_deref(), Some("Needle"));
+    press(&mut screen, Key::Enter, false);
+    assert_eq!(found(&mut screen), (Some(1), 5));
+    press(&mut screen, Key::Enter, true);
+    press(&mut screen, Key::Enter, true);
+    assert_eq!(found(&mut screen), (Some(4), 5), "it goes around");
+    screen.command('g', false);
+    assert_eq!(found(&mut screen), (Some(0), 5));
+    assert_eq!(screen.desk.typed(0), "", "nothing typed in the bar reaches the shell");
+
+    // The terminal gets the keyboard back when it is clicked.
+    screen.click(2, 20);
+    assert!(screen.desk.has("find"));
+    screen.desk.type_text("x");
+    assert_eq!(screen.desk.typed(0), "x");
+    screen.command('f', false);
+    screen.desk.settle();
+    screen.desk.type_text("zzz");
+    screen.desk.settle();
+    assert_eq!(found(&mut screen), (None, 0), "typing replaces the old text");
+    press(&mut screen, Key::Escape, false);
+    assert!(!screen.desk.has("find"));
+    assert!(screen.pane().finder().is_none());
+    screen.desk.type_text("y");
+    assert_eq!(screen.desk.typed(0), "y");
+}
+
+#[test]
+fn find_marks_the_other_matches_in_view() {
+    let mut screen = Screen::showing("ab ab\r\nab");
+    screen.command('f', false);
+    screen.desk.settle();
+    screen.desk.type_text("AB");
+    screen.desk.settle();
+    let marks = |screen: &mut Screen| screen.pane().finder().unwrap().marks.clone();
+    let mark = |row, first, last| Mark { row, first, last };
+    let mut found = marks(&mut screen);
+    found.sort_by_key(|mark| (mark.row, mark.first));
+    assert_eq!(found, [mark(0, 0, 1), mark(0, 3, 4)]);
+    assert!(screen.desk.has("mark-1"));
+    // New output is searched too.
+    screen.shell().write_to_screen(b"\r\nab");
+    screen.shell().update_rows();
+    assert_eq!(marks(&mut screen).len(), 3);
+    // The search moves to the terminal that gets the keyboard.
+    screen.command('d', false);
+    screen.desk.settle();
+    assert!(screen.pane().finder().is_none());
+    assert_eq!(screen.desk.runtime.state.panes.values().filter(|pane| pane.finder().is_some()).count(), 1);
 }
