@@ -846,7 +846,8 @@ impl Term {
 fn window_spec(key: &str, size: (f32, f32)) -> SharedWindowSpec<Term> {
     SharedWindowSpec::new(key, "Term", size, window::view)
         .min_size(window::SMALLEST)
-        .titlebar(Titlebar::new(window::TITLE_BAR))
+        // Where macOS puts them back whenever the title changes, so that they stay still.
+        .titlebar(Titlebar::new(window::TITLE_BAR).traffic_lights(9.0, 9.0))
         .keep_app_alive()
         .on_key(Term::key)
         .on_key_up_capture(Term::key_up)

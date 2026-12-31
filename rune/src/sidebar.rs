@@ -273,7 +273,8 @@ fn header(term: &Term, key: &str, group: &Group) -> El {
             (None, None) => {}
         })
         .child(name.min_w(0.0).shrink());
-    let mut view = row().key(format!("group-{}", group.id)).w_full().h(26.0).shrink_by(0.0).pl(8.0).pr(4.0).gap(4.0);
+    let row_key = format!("group-{}", group.id);
+    let mut view = row().key(&row_key).w_full().h(26.0).shrink_by(0.0).pl(8.0).pr(4.0).gap(4.0);
     view = view.items_center().child(name);
     if is_local {
         let window = key.to_string();
@@ -295,14 +296,17 @@ fn header(term: &Term, key: &str, group: &Group) -> El {
         }));
     } else {
         for login in &logins {
-            view = view.child(login_button(term, key, login));
+            view = view.child(login_button(term, key, &row_key, login));
         }
     }
     if logins.is_empty() {
         return view;
     }
     let window = key.to_string();
-    view.on_secondary_press(move |term: &mut Term, press, tx| term.login_menu(&window, logins.clone(), press, tx))
+    // A menu at a point gets an AutoFill item from macOS. One at a view does not.
+    view.on_secondary_press(move |term: &mut Term, _, tx| {
+        term.login_menu(&window, logins.clone(), row_key.as_str(), tx);
+    })
 }
 
 fn add_button(term: &Term, help: String) -> El {
@@ -331,15 +335,17 @@ fn small_button(term: &Term, key: &str, title: &str) -> El {
         .child(text(title).font(font(11.0)).color(term.colors.text))
 }
 
-fn login_button(term: &Term, key: &str, login: &Login) -> El {
+fn login_button(term: &Term, key: &str, row_key: &str, login: &Login) -> El {
     let (window, menu_window) = (key.to_string(), key.to_string());
     let (connection, menu_login) = (login.connection.clone(), login.clone());
-    small_button(term, &format!("login-{}", login.label), &login.label)
+    let button_key = format!("login-{}", login.label);
+    let place = format!("{row_key}/{button_key}");
+    small_button(term, &button_key, &login.label)
         .help(format!("Open {} in a new tab ({})", login.connection.name, login.address))
         .opacity(if login.is_hidden { 0.5 } else { 1.0 })
         .on_press(move |term: &mut Term, _: &mut Tx| term.connect(&window, connection.clone(), false))
-        .on_secondary_press(move |term: &mut Term, press, tx| {
-            term.login_menu(&menu_window, vec![menu_login.clone()], press, tx);
+        .on_secondary_press(move |term: &mut Term, _, tx| {
+            term.login_menu(&menu_window, vec![menu_login.clone()], place.as_str(), tx);
         })
 }
 
