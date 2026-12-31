@@ -22,6 +22,7 @@ open "build/Term Rune.app"
 - Cmd+Shift+[ and ] and Cmd+1 to 9 switch tabs. Cmd+Option and an arrow key moves between splits.
 - Drag a tab along the row, onto a terminal, or out of the window. Drag the grip at the top of a terminal to move only that one.
 - Closing the last window leaves the app running. Click the Dock icon to open one again.
+- Cmd+, opens the settings: themes, your own colors, font, cursor, how the overlay looks, and start at login.
 - Cmd+Q quits.
 
 ## Tests
@@ -47,7 +48,7 @@ cargo run -- --window window-12 --snap ../build/window.png --scene sample --scal
 
 ## Left out
 
-Settings, the sidebar, the jump box, alerts, tabs in the overlay, its notch shape and the option to make room for it.
+The sidebar, the jump box, alerts, tabs in the overlay, its notch shape and the option to make room for it.
 
 ## Parts
 

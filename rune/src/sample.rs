@@ -28,6 +28,7 @@ pub fn sample(term: &mut Term) {
         pane.session.name = name.to_string();
         fill(pane);
     }
+    term.open_settings();
 }
 
 fn fill(pane: &mut Pane) {

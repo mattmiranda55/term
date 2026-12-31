@@ -5,6 +5,11 @@ pub static PLUS: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M8 3V13M3 8H13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>"#,
 };
+pub static MINUS: Icon = Icon {
+    name: "minus",
+    view: 16.0,
+    body: r#"<path d="M3 8H13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>"#,
+};
 pub static CLOSE: Icon = Icon {
     name: "close",
     view: 16.0,

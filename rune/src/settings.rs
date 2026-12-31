@@ -1,0 +1,439 @@
+//! The settings window.
+
+use rune::{
+    Color, Cx, El, KeyEvent, LoginItemStatus, MacWindowOptions, ScrollSpec, SharedWindowSpec, TextEdit, Tx,
+    WindowOptions, col, el, row, text,
+};
+use rune_kit_core::{
+    Button, ColorPicker, Combobox, ComboboxOption, ComboboxState, Hsv, IconButton, Kit, Popover, SegmentedControl,
+    Slider, Switch,
+};
+
+use crate::app::Term;
+use crate::commands::{self, Command};
+use crate::icons;
+use crate::system;
+use crate::theme::{CursorShape, Look, THEMES, Theme};
+
+pub const KEY: &str = "settings";
+const SIZE: (f32, f32) = (520.0, 640.0);
+const FONT_SIZES: std::ops::RangeInclusive<f32> = 9.0..=28.0;
+const CARD: (f32, f32) = (108.0, 58.0);
+
+/// What the settings window shows right now.
+pub struct Page {
+    tab: usize,
+    fonts: ComboboxState,
+    /// The color whose picker is open.
+    picking: Option<Part>,
+    color: Hsv,
+    hex: TextEdit,
+    login: LoginItemStatus,
+    login_error: Option<String>,
+}
+
+impl Default for Page {
+    fn default() -> Page {
+        Page {
+            tab: 0,
+            fonts: ComboboxState::default(),
+            picking: None,
+            color: Hsv::new(0.0, 0.0, 0.0),
+            hex: TextEdit::new(""),
+            login: LoginItemStatus::Disabled,
+            login_error: None,
+        }
+    }
+}
+
+/// A color that the user can replace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Background,
+    Text,
+    Cursor,
+}
+
+impl Part {
+    fn name(self) -> &'static str {
+        match self {
+            Part::Background => "Background",
+            Part::Text => "Text",
+            Part::Cursor => "Cursor",
+        }
+    }
+
+    fn slot(self, look: &mut Look) -> &mut Option<u32> {
+        match self {
+            Part::Background => &mut look.background,
+            Part::Text => &mut look.text,
+            Part::Cursor => &mut look.cursor,
+        }
+    }
+
+    fn in_use(self, term: &Term) -> u32 {
+        let screen = &term.colors.screen;
+        match self {
+            Part::Background => screen.background,
+            Part::Text => screen.text,
+            Part::Cursor => screen.cursor,
+        }
+    }
+}
+
+impl Term {
+    pub fn show_settings(&mut self, tx: &mut Tx) {
+        if self.is_settings_open {
+            tx.focus_window(KEY);
+            return;
+        }
+        self.open_settings();
+    }
+
+    pub fn open_settings(&mut self) {
+        self.is_settings_open = true;
+        // Start at login can also be changed in the system's settings, so it is read every time.
+        self.page = Page { login: system::login_status(), ..Page::default() };
+        self.app.open_shared_window(spec());
+    }
+
+    /// Changes how terminals look, in every window.
+    fn change_look(&mut self, change: impl FnOnce(&mut Look)) {
+        change(&mut self.preferences.look);
+        self.look_changed();
+        self.preferences.save();
+    }
+
+    /// Also drops custom colors, so that a theme always looks like its card.
+    fn pick_theme(&mut self, theme: &'static Theme) {
+        self.page.picking = None;
+        self.change_look(|look| {
+            look.theme = theme.id.to_string();
+            (look.background, look.text, look.cursor) = (None, None, None);
+        });
+    }
+
+    fn pick_color(&mut self, part: Part, color: Hsv) {
+        self.page.color = color;
+        let [r, g, b] = color.to_srgb8();
+        self.change_look(|look| *part.slot(look) = Some(u32::from_be_bytes([0, r, g, b])));
+    }
+
+    fn open_picker(&mut self, part: Part) {
+        let [_, r, g, b] = part.in_use(self).to_be_bytes();
+        self.page.color = Hsv::from_srgb8([r, g, b]);
+        self.page.hex = TextEdit::new(&self.page.color.hex());
+        self.page.picking = Some(part);
+    }
+
+    fn resize_font(&mut self, change: f32) {
+        self.change_look(|look| {
+            look.font_size = (look.font_size + change).clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
+        });
+    }
+
+    fn toggle_login(&mut self) {
+        let result = system::set_starts_at_login(!starts_at_login(self.page.login));
+        self.page.login_error = result.err();
+        self.page.login = system::login_status();
+    }
+
+    fn settings_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        match commands::find(event, tx.key_base()) {
+            Some(Command::Close) => tx.close_window(),
+            Some(Command::NewWindow | Command::NewTab) => self.new_window(),
+            Some(Command::Minimize) => tx.minimize(),
+            Some(Command::Quit) => tx.request_quit(),
+            _ => return false,
+        }
+        true
+    }
+}
+
+fn starts_at_login(status: LoginItemStatus) -> bool {
+    matches!(status, LoginItemStatus::Enabled | LoginItemStatus::RequiresApproval)
+}
+
+pub fn spec() -> SharedWindowSpec<Term> {
+    let mut options = WindowOptions::default();
+    options.resizable = false;
+    options.always_on_top = true;
+    SharedWindowSpec::new(KEY, "Term Settings", SIZE, view)
+        .options(options)
+        // Above the overlay, which would otherwise cover its own settings.
+        .macos_window(MacWindowOptions::default().level(4))
+        .centered()
+        .keep_app_alive()
+        .on_key(Term::settings_key)
+        .on_close(|term, _| term.is_settings_open = false)
+}
+
+pub fn view(term: &Term, cx: &mut Cx<Term>) -> El {
+    let mut kit = Kit::neutral(cx.system_dark());
+    kit.c.bg_accent = cx.accent();
+    kit.c.border_focus = cx.accent();
+    let k = &kit;
+    let mut layer = Vec::new();
+    let sections = match term.page.tab {
+        0 => appearance(term, k, &mut layer),
+        1 => overlay(term, k),
+        _ => general(term, k),
+    };
+    let tabs = SegmentedControl::new(&["Appearance", "Overlay", "General"], Some(term.page.tab))
+        .key("tabs")
+        .label("Settings")
+        .as_tabs()
+        .fit()
+        .on_pick(|term: &mut Term, tab, _| {
+            term.page.tab = tab;
+            term.page.picking = None;
+        })
+        .build(k);
+    let mut page = col()
+        .key("page")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
+        .px(20.0)
+        .pt(4.0)
+        .pb(20.0)
+        .gap(20.0)
+        .children(sections);
+    if let Some(error) = &term.preferences.error {
+        page = page.child(problem(k, "save-error", format!("Term could not save your settings: {error}")));
+    }
+    let window = col()
+        .w_full()
+        .h_full()
+        .fill(k.c.page)
+        .child(row().w_full().justify_center().py(14.0).shrink_by(0.0).child(tabs))
+        .child(page);
+    rune_kit_core::root(window, layer)
+}
+
+fn section(k: &Kit, title: &str, rows: Vec<El>) -> El {
+    let mut card = col().w_full().px(14.0).radius(10.0).fill(k.c.bg_base).border(1.0, k.c.border_base);
+    for (index, line) in rows.into_iter().enumerate() {
+        if index > 0 {
+            card = card.child(el().w_full().h(1.0).fill(k.c.border_muted).a11y_hidden());
+        }
+        card = card.child(line);
+    }
+    let section = col().w_full().gap(8.0).shrink_by(0.0);
+    let section = if title.is_empty() {
+        section
+    } else {
+        section.child(text(title).font(k.ty.small_medium).color(k.c.text_muted).pl(4.0))
+    };
+    section.child(card)
+}
+
+/// A name with what it does below it, and a control at the end.
+fn line(k: &Kit, name: &str, detail: &str, control: El) -> El {
+    let mut words = col().grow(1.0).min_w(0.0).gap(2.0).child(text(name).font(k.ty.ui).color(k.c.text_base));
+    if !detail.is_empty() {
+        words = words.child(text(detail).font(k.ty.small).color(k.c.text_muted).w_full().wrap());
+    }
+    row().w_full().min_h(44.0).py(9.0).gap(16.0).items_center().child(words).child(control.shrink_by(0.0))
+}
+
+fn problem(k: &Kit, key: &str, message: String) -> El {
+    text(message).key(key).font(k.ty.small).color(k.c.danger.fg).w_full().wrap().py(10.0)
+}
+
+fn switch(k: &Kit, key: &str, name: &str, is_on: bool, toggle: impl Fn(&mut Term) + 'static) -> El {
+    Switch::new(is_on).key(key).label(name).hide_label().on_toggle(toggle).build(k)
+}
+
+// Appearance
+
+fn appearance(term: &Term, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
+    let look = &term.preferences.look;
+    let mut grid = col().key("themes").w_full().py(12.0).gap(12.0).role("radiogroup").label("Theme");
+    for themes in THEMES.chunks(4) {
+        let cards = themes.iter().map(|theme| theme_card(k, theme, theme.id == look.theme));
+        grid = grid.child(row().w_full().justify_between().children(cards));
+    }
+    let mut colors: Vec<El> = [Part::Background, Part::Text, Part::Cursor]
+        .into_iter()
+        .map(|part| line(k, part.name(), "", color_button(term, k, part, layer)))
+        .collect();
+    if look.has_custom_colors() {
+        let reset = Button::new("Use the theme's colors").on_press(|term: &mut Term, _: &mut Tx| {
+            let theme = crate::theme::named(&term.preferences.look.theme);
+            term.pick_theme(theme);
+        });
+        colors.push(row().w_full().py(9.0).child(reset.build(k).key("theme-colors")));
+    }
+    let shape = CursorShape::ALL.iter().position(|shape| *shape == look.cursor_shape);
+    let shapes = SegmentedControl::new(&["Block", "Bar", "Underline"], shape)
+        .key("cursor-shape")
+        .label("Cursor shape")
+        .fit()
+        .on_pick(|term: &mut Term, index, _| term.change_look(|look| look.cursor_shape = CursorShape::ALL[index]))
+        .build(k);
+    vec![
+        section(k, "Theme", vec![grid]),
+        section(k, "Your own colors", colors),
+        section(
+            k,
+            "Text and cursor",
+            vec![
+                line(k, "Font", "", font_picker(term, k, layer)),
+                line(k, "Size", "", font_size(k, look.font_size)),
+                line(k, "Cursor shape", "", shapes),
+            ],
+        ),
+    ]
+}
+
+/// A small terminal in the theme's colors.
+fn theme_card(k: &Kit, theme: &'static Theme, is_selected: bool) -> El {
+    let font = k.ty.mono;
+    let word = |word: &str, color: u32| text(word).font(font).color(Color::srgb(color));
+    let prompt = row()
+        .gap(4.0)
+        .items_center()
+        .child(word("~", theme.palette[4]))
+        .child(word("ls", theme.text))
+        .child(el().size(5.0, 11.0).fill(Color::srgb(theme.cursor)));
+    let dots = theme.palette[1..7].iter().map(|color| el().size(7.0, 7.0).radius(3.5).fill(Color::srgb(*color)));
+    let border = if is_selected { (2.5, k.c.bg_accent) } else { (1.0, k.c.border_base) };
+    let screen = col()
+        .size(CARD.0, CARD.1)
+        .padding(9.0)
+        .gap(7.0)
+        .justify_center()
+        .radius(8.0)
+        .fill(Color::srgb(theme.background))
+        .border(border.0, border.1)
+        .child(prompt)
+        .child(row().gap(4.0).children(dots));
+    let (name_font, name_color) =
+        if is_selected { (k.ty.small_medium, k.c.text_base) } else { (k.ty.small, k.c.text_muted) };
+    col()
+        .key(format!("theme-{}", theme.id))
+        .gap(5.0)
+        .items_center()
+        .role("radio")
+        .label(theme.name)
+        .checked(is_selected)
+        .focusable(true)
+        .on_press(move |term: &mut Term, _: &mut Tx| term.pick_theme(theme))
+        .child(screen.a11y_hidden())
+        .child(text(theme.name).font(name_font).color(name_color).a11y_hidden())
+}
+
+fn color_button(term: &Term, k: &Kit, part: Part, layer: &mut Vec<El>) -> El {
+    let is_open = term.page.picking == Some(part);
+    let swatch = el()
+        .key(format!("color-{}", part.name()))
+        .size(44.0, 22.0)
+        .radius(6.0)
+        .fill(Color::srgb(part.in_use(term)))
+        .border(1.0, k.c.border_strong)
+        .label(format!("{} color", part.name()))
+        .focusable(true)
+        .on_press(move |term: &mut Term, _: &mut Tx| {
+            if term.page.picking == Some(part) { term.page.picking = None } else { term.open_picker(part) }
+        });
+    let mut popover = Popover::new(format!("picker-{}", part.name()))
+        .label(format!("{} color", part.name()))
+        .trigger(swatch)
+        .open(is_open)
+        .close_on_escape(true)
+        .on_close(|term: &mut Term| term.page.picking = None);
+    if is_open {
+        let picker = ColorPicker::new(term.page.color)
+            .on_change(move |term: &mut Term, color, _| term.pick_color(part, color))
+            .hex_field(&term.page.hex, |term: &mut Term| &mut term.page.hex);
+        popover = popover.child(picker.build(k));
+    }
+    popover.build(k, layer)
+}
+
+fn font_picker(term: &Term, k: &Kit, layer: &mut Vec<El>) -> El {
+    let current = &term.preferences.look.font;
+    let mut names = vec![current.clone()];
+    // Listing every font takes a while, so it waits until the list is open.
+    if term.page.fonts.is_open() {
+        names.extend(system::fixed_width_fonts());
+        names.sort();
+        names.dedup();
+    }
+    let options: Vec<ComboboxOption> = names.iter().map(|name| ComboboxOption::new(name, name)).collect();
+    Combobox::new("font", &term.page.fonts, &options, |term: &mut Term| &mut term.page.fonts)
+        .label("Font")
+        .current(Some(current))
+        .search_placeholder("Search fonts")
+        .width(220.0)
+        .on_choose(|term: &mut Term, name, _| term.change_look(|look| look.font = name.to_string()))
+        .build(k, layer)
+}
+
+fn font_size(k: &Kit, size: f32) -> El {
+    let button = |icon, key: &str, help: &str, change: f32, is_last: bool| {
+        IconButton::new(icon)
+            .help(help)
+            .disabled(is_last)
+            .on_press(move |term: &mut Term, _: &mut Tx| term.resize_font(change))
+            .build(k)
+            .key(key)
+    };
+    row()
+        .gap(8.0)
+        .items_center()
+        .child(button(&icons::MINUS, "smaller", "Smaller", -1.0, size <= *FONT_SIZES.start()))
+        .child(row().w(40.0).justify_center().child(text(format!("{size} pt")).font(k.ty.ui).color(k.c.text_base)))
+        .child(button(&icons::PLUS, "larger", "Larger", 1.0, size >= *FONT_SIZES.end()))
+}
+
+// Overlay
+
+fn overlay(term: &Term, k: &Kit) -> Vec<El> {
+    let preferences = &term.preferences;
+    let end = |word: &str| text(word).font(k.ty.small).color(k.c.text_muted).a11y_hidden();
+    let opacity = Slider::new("opacity", preferences.opacity)
+        .range(0.0..=1.0)
+        .label("Opacity")
+        .hide_label()
+        .value_text(format!("{:.0}%", preferences.opacity * 100.0))
+        .width(200.0)
+        .on_change(|term: &mut Term, opacity, is_done| {
+            term.preferences.opacity = opacity;
+            if is_done {
+                term.preferences.save();
+            }
+        })
+        .build(k);
+    let opacity = row().gap(8.0).items_center().child(end("Clear")).child(opacity).child(end("Solid"));
+    let blur = switch(k, "blur", "Blur behind the overlay", preferences.blurs, |term| {
+        term.preferences.blurs = !term.preferences.blurs;
+        term.preferences.save();
+    });
+    let about_blur = "Keeps text readable over a busy window. Turn it off if a game slows down.";
+    vec![section(k, "", vec![line(k, "Opacity", "", opacity), line(k, "Blur behind the overlay", about_blur, blur)])]
+}
+
+// General
+
+fn general(term: &Term, k: &Kit) -> Vec<El> {
+    let login = switch(k, "login", "Start at login", starts_at_login(term.page.login), Term::toggle_login);
+    let about = "Term starts in the background, so the overlay shortcut works right away.";
+    let mut rows = vec![line(k, "Start at login", about, login)];
+    if term.page.login == LoginItemStatus::RequiresApproval {
+        let open = Button::new("Open System Settings").on_press(|_: &mut Term, tx: &mut Tx| system::open_login_items(tx));
+        rows.push(line(k, "macOS is blocking this. Allow Term under Login Items.", "", open.build(k)));
+    }
+    if let Some(error) = &term.page.login_error {
+        rows.push(problem(k, "login-error", format!("Start at login was not changed: {error}")));
+    }
+    vec![section(k, "", rows)]
+}
+#[cfg(test)]
+impl Term {
+    pub fn picking(&self) -> Option<Part> {
+        self.page.picking
+    }
+}

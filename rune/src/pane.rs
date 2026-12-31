@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use libghostty_vt::key::Action;
@@ -56,8 +58,7 @@ pub struct Pane {
 
 /// The font, its size and the colors as a terminal draws them.
 pub fn style(look: &Look, colors: &Colors) -> Style {
-    // Rune keeps font names forever.
-    let font = Family::Named(look.font.clone().leak());
+    let font = Family::Named(font_name(&look.font));
     let text = TextStyle::new(look.font_size, 400.0).family(font);
     let advance = rune::text::advance("0", text);
     let width = advance.round().max(1.0);
@@ -67,6 +68,18 @@ pub fn style(look: &Look, colors: &Colors) -> Style {
         colors: colors.screen,
         cursor_shape: look.cursor_shape,
     }
+}
+
+/// Rune keeps font names forever, so each one is made only once.
+fn font_name(name: &str) -> &'static str {
+    static NAMES: Mutex<BTreeSet<&'static str>> = Mutex::new(BTreeSet::new());
+    let mut names = NAMES.lock().unwrap();
+    if let Some(known) = names.get(name) {
+        return known;
+    }
+    let name: &'static str = name.to_string().leak();
+    names.insert(name);
+    name
 }
 
 impl Pane {
@@ -88,6 +101,15 @@ impl Pane {
             status: None,
             session: Session::starting(),
             is_stale: false,
+        }
+    }
+
+    /// Changes the font and colors. The caller fits the shell to its place again.
+    pub fn restyle(&mut self, style: Style) {
+        self.style = style;
+        self.size = (0, 0);
+        if let Some(shell) = &mut self.shell {
+            shell.restyle(style);
         }
     }
 

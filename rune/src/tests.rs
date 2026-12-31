@@ -17,6 +17,7 @@ use crate::pane;
 mod desk;
 mod input;
 mod sessions;
+mod settings;
 mod tabs;
 mod windows;
 

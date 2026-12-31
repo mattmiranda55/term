@@ -21,6 +21,7 @@ pub enum Command {
     Focus(Direction),
     /// Counted from 0.
     Tab(usize),
+    Settings,
     Quit,
 }
 
@@ -61,6 +62,7 @@ pub fn find(event: &KeyEvent, base: Option<char>) -> Option<Command> {
         ('m', false) if is_mac => Command::Minimize,
         ('[' | '{', _) if shift || !is_mac => Command::PreviousTab,
         (']' | '}', _) if shift || !is_mac => Command::NextTab,
+        (',', false) => Command::Settings,
         ('q', false) if is_mac => Command::Quit,
         _ => return None,
     })
@@ -72,7 +74,9 @@ pub fn menu_items() -> Vec<MenuItem<Term>> {
         let item = MenuItem::with_action(title, move |term: &mut Term, tx: &mut Tx| term.run_from_menu(command, tx));
         item.menu(menu).key_equivalent(keys.parse().unwrap()).keys_first()
     };
+    let settings = MenuItem::with_action("Settings...", |term: &mut Term, tx: &mut Tx| term.show_settings(tx));
     vec![
+        settings.key_equivalent("cmd+,".parse().unwrap()).keys_first(),
         item("Shell", "New Window", "cmd+n", Command::NewWindow),
         item("Shell", "New Tab", "cmd+t", Command::NewTab),
         MenuItem::separator().menu("Shell"),

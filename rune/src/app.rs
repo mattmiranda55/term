@@ -12,10 +12,12 @@ use crate::commands::{self, Command};
 use crate::drag::{Dragged, Spot};
 use crate::overlay;
 use crate::pane::{self, Pane};
+use crate::preferences::Preferences;
+use crate::settings;
 use crate::shell::Style;
 use crate::system;
 use crate::tabs::{Direction, PaneId, Rect, Tab, TabId};
-use crate::theme::{Colors, Look};
+use crate::theme::Colors;
 use crate::window::{self, Window};
 
 /// The overlay is the app's first window, which Rune calls this.
@@ -27,6 +29,9 @@ const HIDDEN_REFRESH: Duration = Duration::from_secs(1);
 
 pub struct Term {
     pub app: AppHandle<Term>,
+    pub preferences: Preferences,
+    pub page: settings::Page,
+    pub is_settings_open: bool,
     pub colors: Colors,
     pub style: Style,
     pub panes: BTreeMap<PaneId, Pane>,
@@ -44,13 +49,16 @@ pub struct Term {
 
 impl Term {
     pub fn new(app: AppHandle<Term>, overlay_handle: Arc<Mutex<Option<WindowHandle>>>) -> Term {
-        let look = Look::default();
-        let colors = look.colors();
+        let preferences = Preferences::open();
+        let colors = preferences.look.colors();
         let (width, height) = overlay::SIZE;
         Term {
             app,
-            style: pane::style(&look, &colors),
+            style: pane::style(&preferences.look, &colors),
             colors,
+            preferences,
+            page: settings::Page::default(),
+            is_settings_open: false,
             panes: BTreeMap::new(),
             overlay: Window::new(OVERLAY.to_string(), None, Rect::new(0.0, 0.0, width, height)),
             is_overlay_open: false,
@@ -132,7 +140,10 @@ impl Term {
         let spec = window_spec(&key, (width, height));
         let spec = match position {
             Some(position) => spec.logical_position(position),
-            None => spec.centered(),
+            None => match self.preferences.placement() {
+                Some(placement) => spec.window_placement(placement),
+                None => spec.centered(),
+            },
         };
         let handle = self.app.open_shared_window(spec);
         // The first layout corrects these. Without them, the first picture of the window would be empty.
@@ -143,6 +154,17 @@ impl Term {
         window.tabs.push(tab);
         self.windows.push(window);
         self.settle();
+    }
+
+    /// Shows the look that is in the preferences.
+    pub fn look_changed(&mut self) {
+        self.colors = self.preferences.look.colors();
+        self.style = pane::style(&self.preferences.look, &self.colors);
+        for pane in self.panes.values_mut() {
+            pane.restyle(self.style);
+        }
+        self.settle();
+        self.set_up_native_windows();
     }
 
     fn new_tab(&mut self, key: &str) {
@@ -181,10 +203,20 @@ impl Term {
         Some(tab)
     }
 
+    /// The next window opens where the last one closed.
+    fn remember_place(&mut self, key: &str) {
+        let window = self.window(key).and_then(|window| window.handle.as_ref());
+        if let Some(place) = window.and_then(WindowHandle::placement) {
+            self.preferences.set_placement(&place);
+            self.preferences.save();
+        }
+    }
+
     fn close_window(&mut self, key: &str, tx: &mut Tx) {
         if key == OVERLAY {
             self.is_overlay_open = false;
         } else {
+            self.remember_place(key);
             self.windows.retain(|window| window.key != key);
         }
         tx.in_window(key, |tx| tx.close_window());
@@ -415,6 +447,10 @@ impl Term {
     }
 
     pub fn run_from_menu(&mut self, command: Command, tx: &mut Tx) {
+        if command == Command::Settings {
+            self.show_settings(tx);
+            return;
+        }
         match self.focused_window().map(|window| window.key.clone()) {
             Some(key) => self.run(command, &key, tx),
             None if command == Command::NewWindow || command == Command::NewTab => self.new_window(),
@@ -458,6 +494,7 @@ impl Term {
                     self.select(tab.id);
                 }
             }
+            Command::Settings => self.show_settings(tx),
             Command::Quit => tx.request_quit(),
         }
     }
@@ -472,6 +509,7 @@ impl Term {
     fn window_closed(&mut self, tx: &mut Tx) {
         let key = tx.window_key().unwrap().to_string();
         if let Some(index) = self.windows.iter().position(|window| window.key == key) {
+            self.remember_place(&key);
             for tab in self.windows.remove(index).tabs {
                 self.end(&tab);
             }

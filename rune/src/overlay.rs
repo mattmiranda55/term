@@ -6,8 +6,6 @@ use crate::app::Term;
 use crate::pane::{self, PADDING};
 
 pub const SIZE: (f32, f32) = (650.0, 240.0);
-/// How solid the background is.
-const OPACITY: f32 = 0.8;
 const CORNER: f32 = 14.0;
 pub const SHORTCUT: &str = "ctrl+`";
 
@@ -41,11 +39,13 @@ pub fn view(term: &Term, _: &mut Cx<Term>) -> El {
     let pane = &term.panes[&tab.focused];
     let panel = pane::mouse_input(el().w_full().h_full(), tab.focused).px(PADDING.0).py(PADDING.1);
     // Taller than the window, so its rounded top corners are cut off at the edge of the screen.
-    let background = el()
+    let mut background = el()
         .absolute(0.0, -CORNER)
         .size(SIZE.0, SIZE.1 + CORNER)
         .radius(CORNER)
-        .fill(pane.background().alpha(OPACITY))
-        .system_material(SystemMaterial::Popover);
+        .fill(pane.background().alpha(term.preferences.opacity));
+    if term.preferences.blurs {
+        background = background.system_material(SystemMaterial::Popover);
+    }
     el().w_full().h_full().child(background).child(panel.child(pane.view()))
 }

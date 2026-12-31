@@ -702,6 +702,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-headless"
+version = "0.0.1"
+dependencies = [
+ "rune",
+]
+
+[[package]]
 name = "rune-host"
 version = "0.0.1"
 dependencies = [
@@ -772,6 +779,18 @@ version = "0.1.0"
 [[package]]
 name = "rune-justify"
 version = "0.1.0"
+
+[[package]]
+name = "rune-kit-core"
+version = "0.0.1"
+dependencies = [
+ "procwatch",
+ "rune",
+ "rune-core",
+ "rune-headless",
+ "rune-motion",
+ "rune-unicode",
+]
 
 [[package]]
 name = "rune-layout"
@@ -1381,6 +1400,7 @@ dependencies = [
  "libghostty-vt",
  "portable-pty",
  "rune",
+ "rune-kit-core",
  "rune-window",
 ]
 

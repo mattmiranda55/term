@@ -1,5 +1,13 @@
 //! Small things that only the operating system can do.
 
+use rune::{LoginItemStatus, Tx};
+
+/// Tests and pictures must not touch the user's settings, sounds or system. Rune alone does not count a test as
+/// headless until its first window is made.
+pub fn is_offscreen() -> bool {
+    cfg!(test) || rune::is_headless()
+}
+
 /// Asks before doing something that cannot be undone. Returns whether the user picked `action`.
 pub fn confirm(question: &str, detail: &str, action: &str) -> bool {
     #[cfg(test)]
@@ -29,8 +37,31 @@ pub fn set_up_window(handle: &rune::WindowHandle, step: Option<(f32, f32)>, opti
     let _ = option_is_alt;
 }
 
+/// The names of the installed fonts whose characters all have one width.
+pub fn fixed_width_fonts() -> Vec<String> {
+    let fonts = rune::text::installed_families();
+    fonts.iter().filter(|font| font.monospace()).map(|font| font.name().to_string()).collect()
+}
+
+pub fn login_status() -> LoginItemStatus {
+    if is_offscreen() { LoginItemStatus::Disabled } else { rune::login_item_status() }
+}
+
+pub fn set_starts_at_login(starts: bool) -> Result<(), String> {
+    if is_offscreen() {
+        return Err("this is a test".to_string());
+    }
+    rune::set_login_item(starts).map(|_| ()).map_err(|error| error.to_string())
+}
+
+pub fn open_login_items(tx: &mut Tx) {
+    if tx.open_url("x-apple.systempreferences:com.apple.LoginItems-Settings.extension").is_err() {
+        beep();
+    }
+}
+
 pub fn beep() {
-    if rune::is_headless() {
+    if is_offscreen() {
         return;
     }
     #[cfg(target_os = "macos")]
