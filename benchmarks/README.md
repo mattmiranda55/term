@@ -62,6 +62,22 @@ Then quit Term, open iTerm2, and run:
 scripts/benchmark.py run iTerm2
 ```
 
+#### Without typing in the app for every test
+
+Start the worker once inside the app being tested. It connects to the server itself, so that has to work without a password.
+
+```bash
+scripts/benchmark.py worker your-server
+```
+
+Then, from another terminal, put the window in one state at a time and run the matching command. Each one does all four tests.
+
+```bash
+scripts/benchmark.py state Term focused --seconds 15
+```
+
+`scripts/benchmark.py job flood` runs the flood in the worker. Run `scripts/benchmark.py job idle` before repeating it.
+
 Last, run this inside each app to time a large amount of output. Do it three times in each, because the first run is often different.
 
 ```bash

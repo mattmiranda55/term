@@ -31,6 +31,23 @@ A personal macOS terminal with normal windows, plus an overlay that opens on top
 - Make room shrinks the window you are using to fit next to the overlay, with a gap you can change, and puts it back when the overlay hides. It is off by default and needs the Accessibility permission.
 - With make room on, an app you switch to takes the first window's place, and the first window stays behind it.
 
+## Benchmarks
+
+Term next to iTerm2 on a MacBook Air with an M5. Both windows were the same size and used the same font. 100% CPU is one full core, and lower is better.
+
+| Test | Term | iTerm2 |
+| --- | --- | --- |
+| Idle, focused | 0.02% CPU | 11% CPU |
+| Idle, unfocused | 0% CPU | 1.3% CPU |
+| Spinner, focused | 1.2% CPU | 17% CPU |
+| Steady output, focused | 2.1% CPU | 21% CPU |
+| Steady output, hidden | 0.3% CPU | 12% CPU |
+| Printing 100 MB of text | 0.28 s | 3.1 s |
+
+With a game running at 60 fps beside the terminal, neither one slowed it down: no slow frames with Term, iTerm2 or no terminal open. The game was limited to 60 fps, so this does not show what happens above that.
+
+iTerm2 used an everyday profile, not its defaults, and may do better with other settings. The full results are in [benchmarks/results.md](benchmarks/results.md), and the steps are in [benchmarks/README.md](benchmarks/README.md).
+
 ## Prototype steps
 
 1. A shell in a window
@@ -38,7 +55,7 @@ A personal macOS terminal with normal windows, plus an overlay that opens on top
 3. Overlay, shortcut and opacity
 4. Make room for one window
 5. App switching and edge cases for make room
-6. Benchmarks against iTerm2. The steps are in [benchmarks/README.md](benchmarks/README.md).
+6. Benchmarks against iTerm2
 
 ## Build
 

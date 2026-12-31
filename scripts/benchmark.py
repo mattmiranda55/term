@@ -14,6 +14,8 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RESULTS = ROOT / "benchmarks" / "results.md"
+# What the worker should be doing. In a folder that git ignores.
+JOB = ROOT / "build" / "benchmark-job"
 SECONDS = 30
 SECONDS_TO_SWITCH = 8
 
@@ -73,7 +75,11 @@ def processes():
 
 
 def app_pids(app):
-    found = {pid: command for pid, _, command in processes() if any(path in command for path in APPS[app])}
+    # iTerm2 starts its shells through `login`, which has iTerm2's path in its arguments but is not part of the app.
+    found = {
+        pid: command for pid, _, command in processes()
+        if any(path in command for path in APPS[app]) and not command.split()[0].endswith("login")
+    }
     if not any(MAIN_PROGRAM[app] in command for command in found.values()):
         sys.exit(f"{app} is not running. Open it and try again.")
     return set(found)
@@ -211,6 +217,43 @@ def once(app, label, seconds):
     save_row(label, measure(app, seconds))
 
 
+def worker(server):
+    """Run once inside the terminal being tested. It then does whatever `state` and `job` ask for."""
+    jobs = {name: [sys.executable, __file__, name] for name in ("spinner", "stream", "flood")}
+    jobs["ssh"] = ["ssh", "-t", server]
+    JOB.write_text("idle")
+    current, child = None, None
+    try:
+        while True:
+            wanted = JOB.read_text()
+            if wanted != current:
+                if child:
+                    child.terminate()
+                    child.wait()
+                # A clean screen with a cursor that does not blink, so neither app draws for that.
+                print("\033c\033[2 q", end="", flush=True)
+                size = os.get_terminal_size()
+                print(f"{wanted}, {size.columns}x{size.lines}", flush=True)
+                current, child = wanted, subprocess.Popen(jobs[wanted]) if wanted in jobs else None
+            time.sleep(0.5)
+    finally:
+        if child:
+            child.terminate()
+        subprocess.run(["stty", "sane"])
+
+
+def state(app, name, seconds):
+    """Measures all four kinds of work, with the window already focused, unfocused or hidden."""
+    app_pids(app)
+    start_table(app)
+    for job, label in [("idle", "Idle shell"), ("ssh", "Idle SSH"), ("spinner", "Spinner"), ("stream", "Steady output")]:
+        JOB.write_text(job)
+        time.sleep(4)
+        print(f"{label}, {name}")
+        save_row(f"{label}, {name}", measure(app, seconds))
+    JOB.write_text("idle")
+
+
 def spinner():
     """Redraws one line ten times a second, like a command line tool that is working."""
     start = time.monotonic()
@@ -263,6 +306,13 @@ def main():
     one.add_argument("app", choices=APPS)
     one.add_argument("label")
     one.add_argument("--seconds", type=int, default=SECONDS)
+    commands.add_parser("worker", help=worker.__doc__).add_argument("server", help="a quiet computer to ssh to")
+    several = commands.add_parser("state", help=state.__doc__)
+    several.add_argument("app", choices=APPS)
+    several.add_argument("name", choices=("focused", "unfocused", "hidden"))
+    several.add_argument("--seconds", type=int, default=SECONDS)
+    commands.add_parser("job", help="tell the worker what to do").add_argument(
+        "job", choices=("idle", "ssh", "spinner", "stream", "flood"))
     for name in ("spinner", "stream", "flood"):
         commands.add_parser(name, help=globals()[name].__doc__)
     arguments = parser.parse_args()
@@ -271,6 +321,12 @@ def main():
             run(arguments.app)
         elif arguments.command == "once":
             once(arguments.app, arguments.label, arguments.seconds)
+        elif arguments.command == "worker":
+            worker(arguments.server)
+        elif arguments.command == "state":
+            state(arguments.app, arguments.name, arguments.seconds)
+        elif arguments.command == "job":
+            JOB.write_text(arguments.job)
         else:
             globals()[arguments.command]()
     except KeyboardInterrupt:
