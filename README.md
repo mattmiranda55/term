@@ -51,6 +51,7 @@ Cmd+K finds a session, a layout or a machine by name.
 | Cmd+Option+arrow | Move between splits |
 | Cmd+Shift+[ and ], Cmd+1 to 9 | Switch tabs |
 | Cmd+W | Close the terminal that has the keyboard |
+| Cmd+R | Connect to the last machine again |
 | Cmd+Shift+S | Save the tab as a layout |
 | Cmd+Option+1 to 9 | Open a layout in a new tab |
 | Cmd+F | Find text, also in the history |
@@ -64,6 +65,7 @@ Cmd+K finds a session, a layout or a machine by name.
 
 - New tabs and splits start in the folder you are in. A split of a terminal that is connected with ssh connects to the same machine.
 - Dragging selects text and copies it. A double click picks a word and a triple click a line. Option selects a rectangle, and Shift selects when a program has the mouse.
+- When an ssh connection is lost, a bar at the bottom of the terminal says so. Cmd+R types the same ssh command again. It also works on a connection that hangs, and asks before it closes one that is open.
 - Right-click a machine in the sidebar to give it a color.
 - Pasting text that could run a command asks first.
 - Each terminal keeps about 10,000 lines of history.

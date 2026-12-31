@@ -789,6 +789,45 @@ impl Shell {
         process::arguments(self.program()?)
     }
 
+    /// Asks the running program to end.
+    pub fn end_program(&self) {
+        #[cfg(unix)]
+        if let Some(program) = self.program() {
+            unsafe { libc::kill(program, libc::SIGTERM) };
+        }
+    }
+
+    /// The last lines with text, up to the cursor.
+    pub fn last_lines(&self, count: usize) -> String {
+        let screen = self.terminal();
+        let mut lines: Vec<String> = Vec::new();
+        for y in (0..=screen.0.cursor_y().unwrap()).rev() {
+            let cells = (0..self.columns).map(|x| {
+                let cell = screen.0.grid_ref(Point::Active(Coordinate { x, y: y.into() })).unwrap();
+                char::from_u32(cell.cell().unwrap().codepoint().unwrap().into()).unwrap()
+            });
+            let line: String = cells.collect();
+            if !line.trim_matches([' ', '\0']).is_empty() {
+                lines.insert(0, line);
+            }
+            if lines.len() == count {
+                break;
+            }
+        }
+        // A message that wraps goes on in the next row.
+        lines.concat()
+    }
+
+    /// Turns off what a program on a lost machine can no longer turn off itself, so that typing and clicking work.
+    pub fn end_modes(&mut self, leaves_full_screen: bool) {
+        let mut screen = self.terminal();
+        // The first letter ends a sequence that arrived only in part.
+        screen.0.vt_write(b"\x18\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?1006l\x1b[?25h\x1b[=0u\x1b[m");
+        if leaves_full_screen && screen.0.active_screen().unwrap() == ScreenKind::Alternate {
+            screen.0.vt_write(b"\x1b[r\x1b[?1049l");
+        }
+    }
+
     /// The folder that the shell or its running program is in.
     pub fn folder(&self) -> Option<String> {
         process::folder(self.foreground()?)

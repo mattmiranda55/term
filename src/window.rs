@@ -9,6 +9,7 @@ use crate::drag::{self, Dragged, Spot};
 use crate::find::{self, Find};
 use crate::jump::{self, Jump};
 use crate::layouts;
+use crate::reconnect;
 use crate::pane::{self, PADDING, Pane};
 use crate::sidebar;
 use crate::tabbar;
@@ -175,6 +176,10 @@ pub fn terminals(term: &Term, window: &Window, accent: Color) -> El {
     let is_split = panes.len() > 1;
     for (id, rect) in panes {
         view = view.child(terminal(term, window, tab, id, rect, is_split).absolute(rect.x - area.x, rect.y - area.y));
+    }
+    for (id, rect) in tab.layout(area).0 {
+        let place = Rect { x: rect.x - area.x, y: rect.y - area.y, ..rect };
+        view = view.children(reconnect::bar(term, id, place));
     }
     for divider in dividers {
         view = view.child(divider_view(term, tab.id, divider, area));

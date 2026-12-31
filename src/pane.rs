@@ -8,7 +8,7 @@ use libghostty_vt::mouse;
 use libghostty_vt::terminal::CursorStyle;
 use portable_pty::CommandBuilder;
 use rune::{
-    Color, Cursor, Drag, El, Family, Ime, InputSource, KeyEvent, Mods, Phase, PointerButton, PointerEvent, TextStyle,
+    Color, Cursor, Drag, El, Family, Ime, InputSource, Key, KeyEvent, Mods, Phase, PointerButton, PointerEvent, TextStyle,
     Tx, Waker, WheelEvent, el, grid, text,
 };
 
@@ -18,7 +18,7 @@ use crate::machines::{Connection, Machines};
 use crate::search::Finder;
 use crate::session::{Facts, Kind, Session};
 use crate::shell::{self, ProgramStatus, Shell, State, Style};
-use crate::ssh::Target;
+use crate::ssh::{self, Target};
 use crate::system;
 use crate::tabs::PaneId;
 use crate::theme::{Colors, Look};
@@ -34,6 +34,12 @@ const SCROLL_REPEAT: Duration = Duration::from_millis(15);
 const SHOWN_PASTE: usize = 500;
 /// How long a host that was picked in the sidebar counts before its ssh runs.
 pub const CONNECTING: Duration = Duration::from_secs(3);
+/// How long ssh gets to end before a new connection.
+const ENDING: Duration = Duration::from_secs(5);
+/// Where ssh's last message can be, above a prompt of two lines.
+const LAST_LINES: usize = 5;
+/// Removes what is typed at the prompt.
+const CLEAR_PROMPT: &str = if cfg!(windows) { "\x1b" } else { "\x15" };
 
 /// One shell and how it is drawn.
 pub struct Pane {
@@ -59,6 +65,12 @@ pub struct Pane {
     pub status_since: Instant,
     connection: Option<Connection>,
     connecting_until: Option<Instant>,
+    /// The last ssh that ran here, as it was typed.
+    pub last_connection: Option<Connection>,
+    /// The machine that it lost the connection to, until the user goes on.
+    pub lost: Option<String>,
+    /// Set while the old ssh ends.
+    reconnecting_until: Option<Instant>,
     pub session: Session,
     /// Keeps its made up session, for a picture.
     pub is_posed: bool,
@@ -133,6 +145,9 @@ impl Pane {
             status: None,
             status_since: Instant::now(),
             connecting_until: connection.as_ref().map(|_| Instant::now() + CONNECTING),
+            last_connection: connection.clone(),
+            lost: None,
+            reconnecting_until: None,
             connection,
             session,
             is_posed: false,
@@ -205,6 +220,41 @@ impl Pane {
         if let (Some(shell), Some(connection)) = (&mut self.shell, &self.connection) {
             shell.text(&format!("{}\r", connection.command));
         }
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.session.target.is_some() && self.running_program().is_some()
+    }
+
+    /// Whether it was connected before, and nothing else runs in it now.
+    pub fn can_reconnect(&self) -> bool {
+        self.last_connection.is_some() && (self.session.target.is_some() || self.running_program().is_none())
+    }
+
+    pub fn reconnect(&mut self) {
+        if self.is_connected() {
+            self.reconnecting_until = Some(Instant::now() + ENDING);
+            self.shell.as_ref().unwrap().end_program();
+        } else {
+            self.type_again();
+        }
+    }
+
+    fn type_again(&mut self) {
+        let Some(shell) = &mut self.shell else { return };
+        shell.end_modes(true);
+        let connection = self.last_connection.clone().unwrap();
+        shell.text(&format!("{CLEAR_PROMPT}{}\r", connection.command));
+        self.connection = Some(connection);
+        self.connecting_until = Some(Instant::now() + CONNECTING);
+        (self.reconnecting_until, self.lost) = (None, None);
+    }
+
+    fn running_program(&self) -> Option<String> {
+        let program = self.shell.as_ref()?.running_program();
+        #[cfg(test)]
+        let program = program.or(self.fake_program.clone());
+        program
     }
 
     pub fn has_changed(&self) -> bool {
@@ -298,30 +348,45 @@ impl Pane {
         if self.is_posed {
             return false;
         }
-        let Some(shell) = &self.shell else { return false };
-        let program = shell.running_program();
-        #[cfg(test)]
-        let program = program.or(self.fake_program.clone());
+        let program = self.running_program();
+        if program.is_none() && self.reconnecting_until.take().is_some_and(|until| Instant::now() < until) {
+            self.type_again();
+        }
+        let Some(shell) = &mut self.shell else { return false };
         if program.is_none() {
             shell.forget_status();
             // A message can be the last thing a program does.
             self.status.take_if(|status| status.state != State::Notice);
         }
         // A host that was just picked counts, so the sidebar does not change twice.
-        let running = shell.running_command().and_then(|command| Target::from_command(&command));
+        let command = shell.running_command();
+        #[cfg(test)]
+        let command = command.or(self.fake_program.as_ref().map(|line| line.split(' ').map(str::to_string).collect()));
+        let running = command.as_deref().and_then(Target::from_command);
+        if let (Some(command), Some(target)) = (&command, &running) {
+            let (name, command) = (machines.name(target), ssh::command_line(command));
+            self.last_connection = Some(Connection { name, command, target: target.clone() });
+            self.lost = None;
+        }
         if running.is_some() || self.connecting_until.is_some_and(|until| Instant::now() >= until) {
             self.connecting_until = None;
         }
         let picked = self.connecting_until.and(self.connection.as_ref()).map(|connection| connection.target.clone());
         let facts = Facts {
             title: self.title.as_deref().unwrap_or_default(),
-            program,
+            program: program.clone(),
             folder: shell.folder(),
             status: self.status.clone(),
             target: running.or(picked),
         };
         let mut session = Session::new(facts, &self.session, |target| machines.name(target));
         session.machine_color = session.target.as_ref().and_then(|target| machines.color(target));
+        if let (Some(target), None, None) = (&self.session.target, &session.target, &program)
+            && ssh::was_lost(&shell.last_lines(LAST_LINES))
+        {
+            shell.end_modes(false);
+            self.lost = Some(machines.name(target));
+        }
         let changed = session != self.session;
         let is_tinted = session.machine_color != self.session.machine_color;
         self.session = session;
@@ -375,6 +440,9 @@ impl Pane {
         let Some(shell) = &mut self.shell else { return false };
         let action = if tx.key_repeat() { Action::Repeat } else { Action::Press };
         let stroke = Stroke { action, base: tx.key_base(), option_is_alt: self.option_is_alt };
+        if event.key == Key::Enter {
+            self.lost = None;
+        }
         let handled = keys::send(shell, event, stroke);
         shell.update_rows();
         handled

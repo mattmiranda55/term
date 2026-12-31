@@ -20,6 +20,7 @@ mod input;
 mod layouts;
 mod machines;
 mod overlay;
+mod reconnect;
 mod room;
 mod saved;
 mod sessions;

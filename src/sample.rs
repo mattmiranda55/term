@@ -25,6 +25,7 @@ pub fn sample(term: &mut Term) {
 
     let mut first = term.make_tab();
     let (split, pane) = (term.make_tab(), first.focused);
+    term.panes.get_mut(&pane).unwrap().lost = Some("web1".to_string());
     first.insert(split, pane, Direction::Right);
     let selected = first.id;
     let (second, third) = (term.make_tab(), term.make_tab());

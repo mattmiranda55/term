@@ -20,6 +20,7 @@ mod overlay;
 mod pane;
 mod preferences;
 mod process;
+mod reconnect;
 mod saved;
 mod search;
 mod session;

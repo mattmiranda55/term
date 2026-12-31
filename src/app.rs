@@ -830,6 +830,7 @@ impl Term {
             }),
             Command::SelectAll => self.panes.get_mut(&pane).unwrap().select_all(),
             Command::Clear => self.panes.get_mut(&pane).unwrap().clear(),
+            Command::Reconnect => self.reconnect(pane),
             Command::Find => self.open_find(key, tx),
             Command::FindNext(is_older) => self.find_next(key, is_older, tx),
             Command::LargerText => self.resize_font(1.0),

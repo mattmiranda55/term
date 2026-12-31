@@ -10,6 +10,7 @@ use crate::commands::Command;
 use crate::find;
 use crate::icons;
 use crate::layout::{Edge, Layout, SMALLEST_OVERLAY};
+use crate::reconnect;
 use crate::pane::{self, PADDING};
 use crate::session::Kind;
 use crate::system;
@@ -296,6 +297,7 @@ pub fn view(term: &Term, cx: &mut Cx<Term>) -> El {
         let terminal = el().key(format!("pane-{}", tab.focused)).absolute(area.x, area.y).size(area.width, area.height);
         content = content.child(terminal.fill(pane.background().alpha(opacity)).child(screen.child(pane.view())));
         content = content.children(find::bar(term, &term.overlay, tab.focused, area));
+        content = content.children(reconnect::bar(term, tab.focused, area));
     }
     let mut panel = el().key("panel").absolute(x, y).size(width, height).corners(corners).clip_corners(corners);
     if term.preferences.blurs && opacity < 1.0 {
