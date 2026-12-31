@@ -7,7 +7,7 @@ use rune_notify::{Permission, PermissionOptions};
 
 use crate::app::Term;
 use crate::preferences::Preferences;
-use crate::session::Session;
+use crate::session::{Session, capitalized};
 use crate::shell::State;
 use crate::system;
 use crate::tabs::PaneId;
@@ -53,11 +53,6 @@ impl Alert {
     pub fn text(&self) -> String {
         format!("{} | {}", self.title, self.body)
     }
-}
-
-fn capitalized(text: &str) -> String {
-    let mut letters = text.chars();
-    letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect())
 }
 
 /// Every launch counts its terminals from the start, so the name also tells which launch it was.

@@ -498,16 +498,17 @@ fn make_room(term: &Term, k: &Kit) -> Vec<El> {
 
 fn general(term: &Term, k: &Kit) -> Vec<El> {
     let Preferences { alerts_when_needed, alerts_when_done, .. } = term.preferences;
-    let needed = switch(k, "alerts-needed", "When it needs you", alerts_when_needed, |term| {
+    let needed = switch(k, "alerts-needed", "Alert when one needs you", alerts_when_needed, |term| {
         term.preferences.alerts_when_needed ^= true;
         term.preferences.save();
     });
-    let done = switch(k, "alerts-done", "When it finishes", alerts_when_done, |term| {
+    let done = switch(k, "alerts-done", "Alert when one finishes", alerts_when_done, |term| {
         term.preferences.alerts_when_done ^= true;
         term.preferences.save();
     });
-    let about = "For example, to approve a command. You get no alert for a terminal you are looking at.";
-    let mut alerts = vec![line(k, "When it needs you", about, needed), line(k, "When it finishes", "", done)];
+    let about = "Works with Claude Code, Codex, OpenCode, Pi and any other tool that reports its status. \
+                 You get no alert for a terminal you are looking at.";
+    let mut alerts = vec![line(k, "Alert when one needs you", about, needed), line(k, "Alert when one finishes", "", done)];
     if term.page.alerts_blocked && (alerts_when_needed || alerts_when_done) {
         let open = Button::new("Open System Settings").on_press(|_: &mut Term, _: &mut Tx| system::open_alert_settings());
         alerts.push(line(k, "Your system is blocking these", "Allow Term under Notifications.", open.build(k)));
@@ -522,7 +523,7 @@ fn general(term: &Term, k: &Kit) -> Vec<El> {
     if let Some(error) = &term.page.login_error {
         rows.push(problem(k, "login-error", format!("Start at login was not changed: {error}")));
     }
-    vec![section(k, "Alerts from Claude Code", alerts), section(k, "", rows)]
+    vec![section(k, "AI tools", alerts), section(k, "", rows)]
 }
 
 #[cfg(test)]

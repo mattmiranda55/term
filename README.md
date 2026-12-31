@@ -40,7 +40,7 @@ scripts/build-icon.swift
 - Cmd+Ctrl+S shows the sidebar: every session by machine, with buttons to connect to the hosts in `~/.ssh/config` and
   to the machines you add. Right-click a machine for more.
 - Cmd+K jumps to a session or connects to a machine.
-- Cmd+Shift+` goes to the Claude Code session that most needs you, from any app. A session you are not looking at also
+- Cmd+Shift+` goes to the AI tool that most needs you, from any app. A session you are not looking at also
   sends an alert when it needs you.
 - The icon in the menu bar opens a window, the overlay or the settings.
 - Cmd+, opens the settings: themes, your own colors, font, cursor, how the overlay looks, and start at login.
@@ -54,7 +54,7 @@ scripts/build-icon.swift
 - The sidebar reads hosts from `~/.ssh/config` and never writes to it. Machines added in Term are kept in its own settings, without passwords.
 - Connecting types `ssh` into a new local shell, so you are back at a local prompt when the connection ends.
 - Closing a window, tab or split ends its shell and everything running in it. Hiding the overlay does not.
-- Claude Code tells Term whether it is working, needs you or is done through the program status messages (OSC 7501). Nothing is installed in Claude Code, and any other program that sends them works too.
+- AI tools tell Term whether they are working, need you or are done through the program status messages (OSC 7501), an open standard. Claude Code, Codex, OpenCode, Pi and Crush send them. There is nothing to install in them, and nothing in Term is made for only one of them.
 - The app is signed ad hoc, never with a certificate.
 
 ## Tests

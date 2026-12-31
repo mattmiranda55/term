@@ -1,4 +1,4 @@
-//! What programs such as Claude Code say about themselves, and how the user hears about it.
+//! What programs such as AI tools say about themselves, and how the user hears about it.
 
 use super::desk::Desk;
 use crate::app::OVERLAY;
@@ -10,11 +10,15 @@ const REQUEST: &str = "d2FudHMgdG8gcnVuIGEgY29tbWFuZA==";
 
 /// Lets the program in a terminal report a status. The message is in base64.
 fn report(desk: &mut Desk, pane: PaneId, state: &str, message: &str) {
+    let message = if message.is_empty() { String::new() } else { format!(":msg={message}") };
+    send(desk, pane, &format!("state={state}:app=claude-code{message}"));
+}
+
+fn send(desk: &mut Desk, pane: PaneId, status: &str) {
     desk.runtime.update(|term, _| {
         let pane = term.panes.get_mut(&pane).unwrap();
-        pane.fake_program = Some("claude".to_string());
-        let message = if message.is_empty() { String::new() } else { format!(":msg={message}") };
-        let text = format!("\x1b]7501;state={state}:app=claude-code{message}\x07");
+        pane.fake_program = Some("some-ai".to_string());
+        let text = format!("\x1b]7501;{status}\x07");
         pane.shell.as_mut().unwrap().write_to_screen(text.as_bytes());
     });
     desk.settle();
@@ -44,7 +48,7 @@ fn a_hidden_terminal_that_needs_the_user_sends_an_alert() {
     report(&mut desk, panes[0], "working", "");
     assert_eq!(posted(&mut desk), [""; 0]);
     report(&mut desk, panes[0], "blocked", REQUEST);
-    assert_eq!(posted(&mut desk), ["Claude needs you | ~\nWants to run a command"]);
+    assert_eq!(posted(&mut desk), ["Claude Code needs you | ~\nWants to run a command"]);
     assert!(desk.runtime.state.alerts.shown.contains(&panes[0]));
     // Looking at it is enough.
     desk.runtime.update(|term, tx| term.show_waiting(tx));
@@ -61,7 +65,7 @@ fn a_terminal_in_view_sends_no_alert() {
     assert_eq!(posted(&mut desk), [""; 0]);
     desk.with(|window| window.window_focus(false));
     report(&mut desk, panes[0], "error", "");
-    assert_eq!(posted(&mut desk), ["Claude stopped with an error | ~"], "Term is behind another app");
+    assert_eq!(posted(&mut desk), ["Claude Code stopped with an error | ~"], "Term is behind another app");
 }
 
 #[test]
@@ -77,7 +81,7 @@ fn finished_work_is_news_until_it_is_seen() {
     desk.runtime.state.preferences.alerts_when_done = true;
     report(&mut desk, panes[0], "working", "");
     report(&mut desk, panes[0], "done", "");
-    assert_eq!(posted(&mut desk), ["Claude is done | ~"]);
+    assert_eq!(posted(&mut desk), ["Claude Code is done | ~"]);
     // The program was killed.
     desk.runtime.update(|term, _| {
         term.panes.get_mut(&panes[0]).unwrap().fake_program = None;
@@ -85,6 +89,43 @@ fn finished_work_is_news_until_it_is_seen() {
     });
     assert_eq!(state(&desk, panes[0]), None);
     assert!(desk.runtime.state.alerts.shown.is_empty());
+}
+
+#[test]
+fn going_back_to_idle_counts_as_done() {
+    let (mut desk, panes) = tabs(2);
+    desk.runtime.state.preferences.alerts_when_done = true;
+    send(&mut desk, panes[0], "state=idle:app=opencode");
+    assert_eq!(state(&desk, panes[0]), Some(State::Idle));
+    send(&mut desk, panes[0], "state=working:app=opencode");
+    send(&mut desk, panes[0], "state=idle:app=opencode");
+    assert_eq!(state(&desk, panes[0]), Some(State::Done));
+    assert_eq!(posted(&mut desk), ["OpenCode is done | ~"]);
+    // The user stopped it.
+    send(&mut desk, panes[1], "state=working:app=opencode");
+    send(&mut desk, panes[1], "state=idle:app=opencode");
+    assert_eq!(state(&desk, panes[1]), Some(State::Idle));
+    assert_eq!(posted(&mut desk), [""; 0]);
+}
+
+#[test]
+fn one_part_of_a_program_can_need_the_user() {
+    let (mut desk, panes) = tabs(2);
+    send(&mut desk, panes[0], "state=working:app=codex");
+    send(&mut desk, panes[0], "state=done:id=other");
+    assert_eq!(state(&desk, panes[0]), Some(State::Working));
+    send(&mut desk, panes[0], "state=blocked:kind=permission:id=startup/trust");
+    assert_eq!(posted(&mut desk), ["Codex needs you | ~\nWants your approval"]);
+    send(&mut desk, panes[0], "state=clear:id=startup");
+    assert_eq!(state(&desk, panes[0]), Some(State::Working));
+    // A killed program leaves nothing behind for the next one.
+    send(&mut desk, panes[0], "state=blocked:id=old");
+    desk.runtime.update(|term, _| {
+        term.panes.get_mut(&panes[0]).unwrap().fake_program = None;
+        term.refresh_sessions();
+    });
+    send(&mut desk, panes[0], "state=idle:app=pi");
+    assert_eq!(state(&desk, panes[0]), Some(State::Idle));
 }
 
 #[test]

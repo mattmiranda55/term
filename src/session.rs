@@ -132,7 +132,7 @@ impl ProgramStatus {
 
     /// An idle program is only named, because there is nothing to say about it.
     fn detail(&self) -> String {
-        if self.state == State::Idle { self.app_name().to_string() } else { self.label().to_string() }
+        if self.state == State::Idle { self.app_name() } else { self.label().to_string() }
     }
 
     /// The user has something to do or to look at.
@@ -140,13 +140,19 @@ impl ProgramStatus {
         self.state >= State::Done
     }
 
-    pub fn app_name(&self) -> &str {
+    /// Programs send a fixed name for machines, such as `claude-code`.
+    pub fn app_name(&self) -> String {
         match self.app.as_deref() {
-            Some("claude-code") => "Claude",
-            Some(app) => app,
-            None => "Program",
+            Some("opencode") => "OpenCode".to_string(),
+            Some(app) => app.split('-').map(capitalized).collect::<Vec<_>>().join(" "),
+            None => "Program".to_string(),
         }
     }
+}
+
+pub fn capitalized(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect())
 }
 
 fn folder_name(path: &str) -> String {

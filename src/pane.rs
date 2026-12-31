@@ -216,7 +216,12 @@ impl Pane {
         if let Some(title) = news.title {
             self.title = Some(title);
         }
-        if let Some(status) = news.status {
+        if let Some(mut status) = news.status {
+            // Some programs, such as OpenCode, go back to idle without saying that they are done.
+            let was_working = self.status.as_ref().is_some_and(|status| status.state == State::Working);
+            if let Some(status) = &mut status && was_working && status.state == State::Idle {
+                status.state = State::Done;
+            }
             if status.as_ref().map(|status| status.state) != self.status.as_ref().map(|status| status.state) {
                 self.status_since = Instant::now();
             }
@@ -243,8 +248,8 @@ impl Pane {
         let program = shell.running_program();
         #[cfg(test)]
         let program = program.or(self.fake_program.clone());
-        // A program that was killed never took its status back.
         if program.is_none() {
+            shell.forget_status();
             self.status = None;
         }
         // A host that was just picked counts, so the sidebar does not change twice.

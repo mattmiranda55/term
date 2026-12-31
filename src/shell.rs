@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use libghostty_vt::color::Rgb;
 use libghostty_vt::effect::{
     ClipboardWrite, OnBell, OnClipboardWrite, OnProgramStatus, OnPtyWrite, OnReset, OnTitleChanged,
-    ProgramStatus as Report, ProgramStatusState,
+    ProgramStatus as Report, ProgramStatusKind, ProgramStatusState,
 };
 use libghostty_vt::fmt::{Format, Formatter};
 use libghostty_vt::key::{Action, Encoder, Event, Key, Mods, OptionAsAlt};
@@ -41,7 +41,7 @@ struct Waiting {
     closed: bool,
 }
 
-/// What a program, such as Claude Code, says it is doing.
+/// What a program, such as an AI tool, says it is doing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProgramStatus {
     pub state: State,
@@ -72,6 +72,45 @@ pub struct News {
     pub copied: Option<String>,
 }
 
+/// The most things one program can report on. The one that changed longest ago makes room for a new one.
+const MOST_RECORDS: usize = 256;
+
+/// A program can report on itself, with an empty id, and on several things it is doing, such as `build/test`.
+#[derive(Default)]
+struct Records(Vec<(String, ProgramStatus)>);
+
+impl Records {
+    fn set(&mut self, id: String, status: ProgramStatus) {
+        self.0.retain(|(old, _)| *old != id);
+        if self.0.len() == MOST_RECORDS {
+            self.0.remove(0);
+        }
+        self.0.push((id, status));
+    }
+
+    /// Also removes everything beneath it.
+    fn clear(&mut self, id: &str) {
+        let is_beneath = |old: &str| old.strip_prefix(id).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+        self.0.retain(|(old, _)| !(id.is_empty() || is_beneath(old)));
+    }
+
+    /// What the program says about itself, unless something else it reports on needs the user.
+    fn summary(&self) -> Option<ProgramStatus> {
+        let urgency = |id: &str, state: State| (state == State::Blocked, id.is_empty(), state);
+        let (id, status) = self.0.iter().max_by_key(|(id, status)| urgency(id, status.state))?;
+        Some(ProgramStatus { app: self.app(id), ..status.clone() })
+    }
+
+    /// A record without a name has the name of the one above it.
+    fn app(&self, id: &str) -> Option<String> {
+        let own = self.0.iter().find(|(old, _)| old == id).and_then(|(_, status)| status.app.clone());
+        if own.is_some() || id.is_empty() {
+            return own;
+        }
+        self.app(id.rsplit_once('/').map_or("", |(above, _)| above))
+    }
+}
+
 /// What the reader, the parser and the window share.
 struct Shared {
     waiting: Mutex<Waiting>,
@@ -79,6 +118,7 @@ struct Shared {
     taken: Condvar,
     screen: Mutex<Screen>,
     news: Arc<Mutex<News>>,
+    records: Arc<Mutex<Records>>,
     changed: AtomicBool,
     ended: AtomicBool,
 }
@@ -137,6 +177,7 @@ impl Shared {
 struct Listener {
     input: Sender<Vec<u8>>,
     news: Arc<Mutex<News>>,
+    records: Arc<Mutex<Records>>,
 }
 
 impl OnPtyWrite for Listener {
@@ -167,10 +208,8 @@ impl OnReset for Listener {
 
 impl OnProgramStatus for Listener {
     fn on_program_status<'t>(&mut self, _: &'t Terminal<'_>, report: Report<'t>) {
-        // A report with an id is about one of several things the program is doing, not the program itself.
-        if !report.id().is_empty() {
-            return;
-        }
+        let id = String::from_utf8_lossy(report.id()).into_owned();
+        let mut records = self.records.lock().unwrap();
         let state = match report.state() {
             Ok(ProgramStatusState::Idle) => State::Idle,
             Ok(ProgramStatusState::Working) => State::Working,
@@ -178,14 +217,23 @@ impl OnProgramStatus for Listener {
             Ok(ProgramStatusState::Blocked) => State::Blocked,
             Ok(ProgramStatusState::Error) => State::Error,
             Ok(ProgramStatusState::Clear) => {
-                self.news.lock().unwrap().status = Some(None);
+                records.clear(&id);
+                self.news.lock().unwrap().status = Some(records.summary());
                 return;
             }
             _ => return,
         };
         let text = |bytes: &[u8]| (!bytes.is_empty()).then(|| String::from_utf8_lossy(bytes).into_owned());
-        let status = ProgramStatus { state, app: text(report.app()), message: text(report.message()) };
-        self.news.lock().unwrap().status = Some(Some(status));
+        // Codex only sends the kind.
+        let reason = match report.kind() {
+            Ok(ProgramStatusKind::Permission) => Some("Wants your approval"),
+            Ok(ProgramStatusKind::Question) => Some("Has a question for you"),
+            Ok(ProgramStatusKind::Auth) => Some("Needs you to sign in"),
+            _ => None,
+        };
+        let message = text(report.message()).or(reason.map(str::to_string));
+        records.set(id, ProgramStatus { state, app: text(report.app()), message });
+        self.news.lock().unwrap().status = Some(records.summary());
     }
 }
 
@@ -294,8 +342,9 @@ impl Shell {
     pub fn screen(columns: u16, rows: u16, style: Style, input: Sender<Vec<u8>>) -> Shell {
         let mut terminal = Terminal::new(columns, rows).unwrap();
         let news = Arc::<Mutex<News>>::default();
+        let records = Arc::<Mutex<Records>>::default();
         terminal
-            .register_effects(Listener { input: input.clone(), news: news.clone() })
+            .register_effects(Listener { input: input.clone(), news: news.clone(), records: records.clone() })
             .and_then(|effects| effects.with_on_pty_write())
             .and_then(|effects| effects.with_on_title_changed())
             .and_then(|effects| effects.with_on_bell())
@@ -315,6 +364,7 @@ impl Shell {
                 taken: Condvar::new(),
                 screen: Mutex::new(Screen(terminal)),
                 news,
+                records,
                 changed: AtomicBool::new(false),
                 ended: AtomicBool::new(false),
             }),
@@ -399,6 +449,11 @@ impl Shell {
     #[cfg(test)]
     pub fn waiting(&self) -> usize {
         self.shared.waiting.lock().unwrap().bytes.len()
+    }
+
+    /// Call when no program is running. One that was killed never took its status back.
+    pub fn forget_status(&self) {
+        self.shared.records.lock().unwrap().clear("");
     }
 
     pub fn take_news(&self) -> News {

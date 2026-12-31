@@ -60,6 +60,12 @@ fn a_status_replaces_the_program_name() {
     let status = |state| Some(ProgramStatus { state, app: Some("claude-code".to_string()), message: None });
     let session = |state| Session::new(Facts { status: status(state), ..facts("") }, &Session::starting(), host);
     assert_eq!(session(State::Blocked).detail, "needs you");
-    assert_eq!(session(State::Idle).detail, "Claude");
-    assert_eq!(session(State::Working).spoken_name(), "~, Claude working");
+    assert_eq!(session(State::Idle).detail, "Claude Code");
+    assert_eq!(session(State::Working).spoken_name(), "~, Claude Code working");
+}
+
+#[test]
+fn programs_are_named_the_way_people_write_them() {
+    let name = |app: &str| ProgramStatus { state: State::Idle, app: Some(app.to_string()), message: None }.app_name();
+    assert_eq!(["codex", "opencode", "pi", "claude-code"].map(name), ["Codex", "OpenCode", "Pi", "Claude Code"]);
 }
