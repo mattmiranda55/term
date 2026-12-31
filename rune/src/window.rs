@@ -4,6 +4,7 @@ use crate::pane::{self, HasPane, PADDING, Pane};
 use crate::theme;
 
 pub const SIZE: (f32, f32) = (800.0, 500.0);
+const TITLE_BAR: f32 = 28.0;
 
 pub struct Window {
     pub pane: Pane,
@@ -25,22 +26,23 @@ impl Window {
         self.pane.update()
     }
 
-    fn view(&self, _: &mut Cx<Window>) -> El {
+    fn view(&self, cx: &mut Cx<Window>) -> El {
+        // macOS draws the window buttons over the view. The inset is their width, and 0 in full screen.
+        let title_bar = if cx.titlebar_inset() > 0.0 { TITLE_BAR } else { 0.0 };
         let panel = el()
             .w_full()
             .h_full()
             .px(PADDING.0)
             .py(PADDING.1)
-            .fill(theme::background())
             .on_wheel(pane::wheel::<Window>)
             .on_layout(|window: &mut Window, [_, _, width, height]| {
                 window.pane.resize((width, height));
                 window.pane.start();
             });
-        match self.pane.view() {
+        el().w_full().h_full().pt(title_bar).fill(theme::background()).child(match self.pane.view() {
             Some(screen) => panel.child(screen),
             None => panel,
-        }
+        })
     }
 }
 

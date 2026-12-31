@@ -233,12 +233,12 @@ fn the_window_starts_a_shell_that_fits_and_follows_its_size() {
     runtime.frame(0.0);
     runtime.frame(1.0 / 60.0);
     let shell = runtime.state.pane.shell.as_ref().unwrap();
-    assert_eq!((shell.columns, shell.rows.len()), (97, 28));
+    assert_eq!((shell.columns, shell.rows.len()), (97, 26));
     runtime.set_viewport((400.0, 300.0), 2.0);
     runtime.frame(2.0 / 60.0);
     runtime.frame(3.0 / 60.0);
     let shell = runtime.state.pane.shell.as_ref().unwrap();
-    assert_eq!((shell.columns, shell.rows.len()), (47, 16));
+    assert_eq!((shell.columns, shell.rows.len()), (47, 15));
 }
 
 const FLOOD: &str = r#"
