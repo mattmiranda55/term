@@ -1,6 +1,6 @@
 //! What the user picked, saved between launches.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 
 use rune::WindowPlacement;
@@ -13,7 +13,7 @@ use crate::overlay;
 use crate::saved::{SavedLayout, SavedWindow};
 use crate::system;
 use crate::tabs::Rect;
-use crate::theme::{CursorShape, Look};
+use crate::theme::{CursorShape, Look, MachineColor};
 
 const APP_ID: &str = "com.mattmiranda55.term";
 
@@ -46,6 +46,7 @@ pub struct Preferences {
     pub profiles: Vec<Profile>,
     /// The hosts in ~/.ssh/config that the sidebar leaves out.
     pub hidden_hosts: BTreeSet<String>,
+    pub machine_colors: BTreeMap<String, MachineColor>,
     /// Where the last window was.
     frame: Option<Frame>,
     /// What to open again after a restart.
@@ -81,6 +82,7 @@ impl Preferences {
         let changes: Vec<SavedRoom> = store.get("roomChanges").unwrap_or_default();
         let profiles: Vec<SavedProfile> = store.get("sshProfiles").unwrap_or_default();
         let hidden: Vec<String> = store.get("hiddenSSHHosts").unwrap_or_default();
+        let colors: Vec<(String, String)> = store.get("machineColors").unwrap_or_default();
         Preferences {
             look,
             opacity: store.get("opacity").unwrap_or(0.8),
@@ -109,6 +111,10 @@ impl Preferences {
                 .map(|[name, host, user, port]| Profile { name, host, user, port })
                 .collect(),
             hidden_hosts: hidden.into_iter().collect(),
+            machine_colors: colors
+                .into_iter()
+                .filter_map(|(machine, color)| Some((machine, MachineColor::from_id(&color)?)))
+                .collect(),
             frame: store.get("windowFrame"),
             open_windows: store.get("openWindows").unwrap_or_default(),
             overlay_tabs: store.get("overlayTabs"),
@@ -152,6 +158,7 @@ impl Preferences {
             alerts_for_messages,
             profiles,
             hidden_hosts,
+            machine_colors,
             frame,
             open_windows,
             overlay_tabs,
@@ -165,6 +172,8 @@ impl Preferences {
         let profiles: Vec<SavedProfile> =
             profiles.iter().cloned().map(|Profile { name, host, user, port }| [name, host, user, port]).collect();
         let hidden: Vec<String> = hidden_hosts.iter().cloned().collect();
+        let colors: Vec<(String, String)> =
+            machine_colors.iter().map(|(machine, color)| (machine.clone(), color.id().to_string())).collect();
         put(store, "theme", Some(look.theme.clone()))?;
         put(store, "backgroundColor", look.background)?;
         put(store, "textColor", look.text)?;
@@ -185,6 +194,7 @@ impl Preferences {
         put(store, "alertsForMessages", Some(*alerts_for_messages))?;
         put(store, "sshProfiles", Some(profiles))?;
         put(store, "hiddenSSHHosts", Some(hidden))?;
+        put(store, "machineColors", Some(colors))?;
         put(store, "openWindows", Some(open_windows.clone()))?;
         put(store, "overlayTabs", overlay_tabs.clone())?;
         put(store, "layouts", Some(layouts.clone()))?;

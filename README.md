@@ -17,7 +17,7 @@
 
 - **Overlay:** Cmd+` drops a terminal over the app you are in, and hides it again.
 - **Splits you can drag:** drop a tab onto a terminal to put them side by side, or out of the window to give it its own.
-- **Machines:** the sidebar groups sessions by the machine they are on, and connects to the hosts in `~/.ssh/config`.
+- **Machines:** the sidebar groups sessions by the machine they are on, and connects to the hosts in `~/.ssh/config`. Give a machine a color, such as red for production, and its terminals are tinted with it.
 - **AI tools:** see which ones are working and which ones need you, and get an alert when you are looking elsewhere.
 - **Layouts:** save a tab with its splits, folders and ssh connections, and open it again with a shortcut.
 - **Quiet when idle:** nothing is drawn until something changes.
@@ -34,7 +34,7 @@ It has its own tabs, and a button that turns a tab into a window. Drag its free 
 
 ## Jump to anything
 
-![The jump box, listing sessions, a saved layout and a machine](docs/jump.png)
+![The jump box over a terminal that is tinted red, because it is connected to a machine with that color](docs/jump.png)
 
 Cmd+K finds a session, a layout or a machine by name.
 
@@ -64,6 +64,7 @@ Cmd+K finds a session, a layout or a machine by name.
 
 - New tabs and splits start in the folder you are in. A split of a terminal that is connected with ssh connects to the same machine.
 - Dragging selects text and copies it. A double click picks a word and a triple click a line. Option selects a rectangle, and Shift selects when a program has the mouse.
+- Right-click a machine in the sidebar to give it a color.
 - Pasting text that could run a command asks first.
 - Each terminal keeps about 10,000 lines of history.
 - After you quit, the next start opens the same windows, tabs and splits in the same folders, and connects ssh again. Programs do not start again, and old output is gone.
@@ -93,7 +94,11 @@ scripts/get-rune.sh && cargo build --release
 
 Shortcuts use Ctrl+Shift in place of Cmd, and Alt in place of Shift or Option. The overlay opens with Ctrl+`, and Ctrl+Shift+` goes to the session that needs you.
 
-The Windows version compiles, but it has not been used on a PC yet. "Make room" is missing there. Term also cannot tell which folder a shell is in on Windows, so new tabs, layouts and reopened windows start in your home folder.
+The Windows version compiles, but it has not been used on a PC yet. These are missing there:
+
+- "Make room".
+- Reading which folder a shell is in. New tabs, layouts and reopened windows start in your home folder.
+- Reading which program a shell is running. Term does not notice an ssh connection that you type yourself, does not ask before closing a running program, and loses track of AI tools.
 
 ## Decisions
 

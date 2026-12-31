@@ -11,6 +11,7 @@ use crate::session::{Kind, Session};
 use crate::shell::{ProgramStatus, Shell, State};
 use crate::ssh::Target;
 use crate::tabs::{Direction, Tab};
+use crate::theme::MachineColor;
 
 /// The overlay, and a window with three tabs and a split.
 pub fn sample(term: &mut Term) {
@@ -133,12 +134,14 @@ pub fn readme(term: &mut Term) {
     let web = Target { host: "10.0.0.1".to_string(), user: "deploy".to_string(), port: String::new() };
     let mut remote = Session::starting_in("shop");
     (remote.kind, remote.target) = (Kind::Remote, Some(web));
+    remote.machine_color = Some(MachineColor::Red);
     let tab = |term: &mut Term, session: Session, output: &str| -> Tab {
         let tab = term.make_tab();
         let pane = term.panes.get_mut(&tab.focused).unwrap();
         pane.session = session;
         pane.is_posed = true;
         write(pane, output);
+        pane.tint();
         tab
     };
     let profile = |name: &str, host: &str, user: &str| Profile {
@@ -149,6 +152,7 @@ pub fn readme(term: &mut Term) {
     };
     let profiles = vec![profile("web1", "10.0.0.1", "deploy"), profile("database", "db.example.com", "admin")];
     term.machines = Machines::new(profiles, Default::default());
+    term.machines.colors.insert(term.machines.all[0].id.clone(), MachineColor::Red);
 
     let mut first = tab(term, local("shop", "checkout", None), EDITS);
     let (left, selected) = (first.focused, first.id);
@@ -156,7 +160,7 @@ pub fn readme(term: &mut Term) {
     let others = [
         tab(term, local("api", "needs you", status(State::Blocked, "claude-code")), EDITS),
         tab(term, local("docs", "working", status(State::Working, "codex")), EDITS),
-        tab(term, remote, LOGS),
+        tab(term, remote.clone(), LOGS),
     ];
     let layout = SavedLayout { name: "shop".to_string(), tab: term.save_tab(&first) };
     term.preferences.layouts = vec![layout];
@@ -168,7 +172,7 @@ pub fn readme(term: &mut Term) {
     window.has_sidebar = true;
     window.bar_width = 700.0;
 
-    let second = tab(term, local("shop", "checkout", None), TESTS);
+    let second = tab(term, remote, LOGS);
     term.open_window(second, None, None);
     let key = term.windows[1].key.clone();
     term.open_jump(&key);

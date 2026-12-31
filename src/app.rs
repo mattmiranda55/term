@@ -83,6 +83,7 @@ impl Term {
         let preferences = Preferences::open();
         let colors = preferences.look.colors();
         let mut machines = Machines::new(preferences.profiles.clone(), preferences.hidden_hosts.clone());
+        machines.colors.clone_from(&preferences.machine_colors);
         machines.read_config();
         let (width, height) = overlay::SIZE;
         Term {
@@ -695,7 +696,7 @@ impl Term {
     pub fn refresh_sessions(&mut self) -> bool {
         let mut changed = false;
         for pane in self.panes.values_mut() {
-            changed |= pane.refresh_session(|target| self.machines.name(target));
+            changed |= pane.refresh_session(&self.machines);
         }
         let quiet = self.panes.iter().filter(|(_, pane)| pane.session.status.is_none()).map(|(id, _)| *id);
         for id in quiet {

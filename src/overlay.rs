@@ -382,7 +382,7 @@ fn pill(term: &Term, tab: &Tab) -> El {
     let session = &term.panes[&tab.focused].session;
     let is_selected = id == term.overlay.selected;
     let name_color = match (session.kind == Kind::Remote, is_selected) {
-        (true, _) => colors.connected_text,
+        (true, _) => colors.machine(session.machine_color),
         (false, true) => colors.text,
         (false, false) => colors.secondary_text,
     };

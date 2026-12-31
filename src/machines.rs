@@ -1,10 +1,11 @@
 //! The machines in the sidebar: the ones added in Term, and the hosts in ~/.ssh/config.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 
 use crate::ssh::Target;
 use crate::system;
+use crate::theme::MachineColor;
 
 const GIT_HOSTS: [&str; 4] = ["github.com", "ssh.github.com", "gitlab.com", "bitbucket.org"];
 
@@ -214,6 +215,8 @@ pub struct Machines {
     pub all: Vec<Machine>,
     pub profiles: Vec<Profile>,
     pub hidden: BTreeSet<String>,
+    /// By the machine's id.
+    pub colors: BTreeMap<String, MachineColor>,
     pub error: Option<String>,
     config: Vec<ConfigHost>,
 }
@@ -228,6 +231,16 @@ impl Machines {
     /// The machine's name in the sidebar, or the host when it is not one of them.
     pub fn name(&self, target: &Target) -> String {
         self.all.iter().find(|machine| machine.matches(target)).map_or(&target.host, |machine| &machine.name).clone()
+    }
+
+    /// The id of the machine, also when it is not in the sidebar's list.
+    pub fn id(&self, target: &Target) -> String {
+        let known = self.all.iter().find(|machine| machine.matches(target));
+        known.map_or_else(|| server_id(&target.host, &target.port), |machine| machine.id.clone())
+    }
+
+    pub fn color(&self, target: &Target) -> Option<MachineColor> {
+        self.colors.get(&self.id(target)).copied()
     }
 
     /// Connects to the same place again. None for a host that is not safe to put in a command.

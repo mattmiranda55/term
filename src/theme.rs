@@ -3,6 +3,8 @@ use libghostty_vt::terminal::CursorStyle;
 use rune::Color;
 
 pub const BOLD: f32 = 700.0;
+/// How much of a machine's color goes into the background of its terminals.
+const TINT: f32 = 0.13;
 
 /// A named set of terminal colors. The colors around the terminal are worked out from these.
 pub struct Theme {
@@ -169,6 +171,67 @@ impl CursorShape {
     }
 }
 
+/// A color that the user gave a machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MachineColor {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+}
+
+impl MachineColor {
+    pub const ALL: [MachineColor; 6] = [
+        MachineColor::Red,
+        MachineColor::Orange,
+        MachineColor::Yellow,
+        MachineColor::Green,
+        MachineColor::Blue,
+        MachineColor::Purple,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            MachineColor::Red => "Red",
+            MachineColor::Orange => "Orange",
+            MachineColor::Yellow => "Yellow",
+            MachineColor::Green => "Green",
+            MachineColor::Blue => "Blue",
+            MachineColor::Purple => "Purple",
+        }
+    }
+
+    /// Saved in the settings, so it must not change.
+    pub fn id(self) -> &'static str {
+        match self {
+            MachineColor::Red => "red",
+            MachineColor::Orange => "orange",
+            MachineColor::Yellow => "yellow",
+            MachineColor::Green => "green",
+            MachineColor::Blue => "blue",
+            MachineColor::Purple => "purple",
+        }
+    }
+
+    pub fn from_id(id: &str) -> Option<MachineColor> {
+        MachineColor::ALL.into_iter().find(|color| color.id() == id)
+    }
+
+    fn rgb(self, is_dark: bool) -> u32 {
+        let (dark, light) = match self {
+            MachineColor::Red => (0xff6b61, 0xc9252d),
+            MachineColor::Orange => (0xff9f45, 0xb85c00),
+            MachineColor::Yellow => (0xf2d15c, 0x8a6a00),
+            MachineColor::Green => (0x6fd68a, 0x1a7f37),
+            MachineColor::Blue => (0x74b3ff, 0x0969da),
+            MachineColor::Purple => (0xc79bff, 0x8250df),
+        };
+        if is_dark { dark } else { light }
+    }
+}
+
 /// What the user picked under Appearance in the settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
@@ -264,6 +327,12 @@ pub struct ScreenColors {
 }
 
 impl ScreenColors {
+    /// With some of a machine's color in the background.
+    pub fn tinted(self, color: MachineColor) -> ScreenColors {
+        let color = color.rgb(brightness(self.background) < 0.5);
+        ScreenColors { background: mixed(self.background, color, TINT), ..self }
+    }
+
     /// For text that was found.
     pub fn mark(&self) -> u32 {
         self.palette[3]
@@ -299,6 +368,13 @@ pub struct Colors {
     /// A program is waiting for the user.
     pub attention: Color,
     pub failed: Color,
+}
+
+impl Colors {
+    /// For a machine's name and the sessions on it.
+    pub fn machine(&self, color: Option<MachineColor>) -> Color {
+        color.map_or(self.connected_text, |color| Color::srgb(color.rgb(self.is_dark)))
+    }
 }
 
 pub fn rgb(color: u32) -> Rgb {

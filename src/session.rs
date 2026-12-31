@@ -7,7 +7,7 @@ use rune::Color;
 
 use crate::shell::{ProgramStatus, State};
 use crate::ssh::Target;
-use crate::theme::Colors;
+use crate::theme::{Colors, MachineColor};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {
@@ -28,6 +28,8 @@ pub struct Session {
     pub kind: Kind,
     pub status: Option<ProgramStatus>,
     pub target: Option<Target>,
+    /// The color of the machine it is connected to.
+    pub machine_color: Option<MachineColor>,
     remote_folder: Option<String>,
 }
 
@@ -74,6 +76,7 @@ impl Session {
                 kind: Kind::Remote,
                 status,
                 target: Some(target),
+                machine_color: None,
                 remote_folder: folder,
             };
         }
@@ -89,6 +92,7 @@ impl Session {
             kind,
             status,
             target: None,
+            machine_color: None,
             remote_folder: None,
         }
     }
@@ -99,7 +103,7 @@ impl Session {
             (Some(status), _) => status.color(colors),
             (None, Kind::Ready) => colors.open,
             (None, Kind::Running) => colors.running,
-            (None, Kind::Remote) => colors.connected_text,
+            (None, Kind::Remote) => colors.machine(self.machine_color),
         }
     }
 

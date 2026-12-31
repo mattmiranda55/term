@@ -7,6 +7,7 @@ use crate::machines::{ConfigHost, Machines, Profile, parse_config};
 use crate::ssh::Target;
 use crate::system;
 use crate::tabs::PaneId;
+use crate::theme::MachineColor;
 
 const CONFIG: &str = r#"
 Host *
@@ -209,17 +210,60 @@ fn a_login_connects_in_a_new_tab() {
     assert_eq!(panes(&desk).len(), 3);
 }
 
+fn open_menu(desk: &mut Desk, key: &str) {
+    let (x, y) = desk.find(key);
+    desk.with(|window| {
+        window.secondary_down(x, y);
+        window.secondary_up(x, y);
+    });
+    desk.draw();
+}
+
+#[test]
+fn a_machine_colors_its_terminals() {
+    let mut desk = desk();
+    let db = desk.runtime.state.machines.all[1].id.clone();
+    let plain = desk.runtime.state.panes[&panes(&desk)[0]].background();
+    let is_tinted = |desk: &Desk, index: usize| {
+        desk.runtime.state.panes[&panes(desk)[index]].background() != plain
+    };
+    desk.click_on(&format!("group-{db}/add"));
+    desk.settle();
+    assert!(!is_tinted(&desk, 1));
+    open_menu(&mut desk, &format!("group-{db}/name"));
+    pick(&mut desk, "color red");
+    assert!(is_tinted(&desk, 1) && !is_tinted(&desk, 0));
+    assert_eq!(desk.runtime.state.preferences.machine_colors[&db], MachineColor::Red);
+    // Changing the look keeps it.
+    desk.runtime.update(|term, _| term.look_changed());
+    desk.settle();
+    assert!(is_tinted(&desk, 1) && !is_tinted(&desk, 0));
+    // The next terminal on that machine has it from the start.
+    desk.command('d', false);
+    desk.settle();
+    assert!(is_tinted(&desk, 2));
+    open_menu(&mut desk, &format!("group-{db}/name"));
+    pick(&mut desk, "color none");
+    assert!(!is_tinted(&desk, 1) && !is_tinted(&desk, 2));
+    assert!(desk.runtime.state.preferences.machine_colors.is_empty());
+}
+
+#[test]
+fn every_way_to_a_machine_has_its_color() {
+    let mut machines = machines();
+    machines.colors.insert(machines.all[0].id.clone(), MachineColor::Red);
+    machines.colors.insert("elsewhere:22".to_string(), MachineColor::Blue);
+    let color = |host: &str| machines.color(&Target { host: host.to_string(), ..Target::default() });
+    assert_eq!(["web1", "web1user", "10.0.0.1"].map(color), [Some(MachineColor::Red); 3]);
+    assert_eq!((color("db"), color("elsewhere")), (None, Some(MachineColor::Blue)));
+}
+
 #[test]
 fn a_login_can_be_hidden() {
     let mut desk = desk();
     let db = desk.runtime.state.machines.all[1].id.clone();
     let hide = |desk: &mut Desk| {
-        let (x, y) = desk.find(&format!("group-{db}/name"));
-        desk.with(|window| {
-            window.secondary_down(x, y);
-            window.secondary_up(x, y);
-        });
-        desk.draw();
+        open_menu(desk, &format!("group-{db}/name"));
         pick(desk, "0 hide");
     };
     hide(&mut desk);

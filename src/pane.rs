@@ -14,7 +14,7 @@ use rune::{
 
 use crate::keys::{self, Stroke};
 use crate::app::Term;
-use crate::machines::Connection;
+use crate::machines::{Connection, Machines};
 use crate::search::Finder;
 use crate::session::{Facts, Kind, Session};
 use crate::shell::{self, ProgramStatus, Shell, State, Style};
@@ -146,8 +146,18 @@ impl Pane {
     pub fn restyle(&mut self, style: Style) {
         self.style = style;
         self.size = (0, 0);
+        self.tint();
+    }
+
+    /// Gives the terminal its own colors, with some of its machine's color in the background.
+    pub fn tint(&mut self) {
+        let mut style = self.style;
+        if let Some(color) = self.session.machine_color {
+            style.colors = style.colors.tinted(color);
+        }
         if let Some(shell) = &mut self.shell {
             shell.restyle(style);
+            self.is_stale = true;
         }
     }
 
@@ -284,7 +294,7 @@ impl Pane {
     }
 
     /// Looks up what the shell is doing. Returns whether that changed.
-    pub fn refresh_session(&mut self, machine_name: impl Fn(&Target) -> String) -> bool {
+    pub fn refresh_session(&mut self, machines: &Machines) -> bool {
         if self.is_posed {
             return false;
         }
@@ -310,9 +320,14 @@ impl Pane {
             status: self.status.clone(),
             target: running.or(picked),
         };
-        let session = Session::new(facts, &self.session, machine_name);
+        let mut session = Session::new(facts, &self.session, |target| machines.name(target));
+        session.machine_color = session.target.as_ref().and_then(|target| machines.color(target));
         let changed = session != self.session;
+        let is_tinted = session.machine_color != self.session.machine_color;
         self.session = session;
+        if is_tinted {
+            self.tint();
+        }
         changed
     }
 

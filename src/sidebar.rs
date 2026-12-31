@@ -15,6 +15,7 @@ use crate::session::Kind;
 use crate::shell::State;
 use crate::system;
 use crate::tabs::PaneId;
+use crate::theme::MachineColor;
 use crate::window::Window;
 
 pub const WIDTH: f32 = 212.0;
@@ -42,6 +43,8 @@ impl Editor {
 struct Group {
     id: String,
     name: String,
+    /// The machine that a color belongs to. None for this one.
+    color_id: Option<String>,
     /// None for this machine, and for a host that is not in the list.
     machine: Option<Machine>,
     panes: Vec<PaneId>,
@@ -65,20 +68,21 @@ impl Term {
             .partition(|pane| self.panes[pane].session.target.is_none());
         let target = |pane: &PaneId| self.panes[pane].session.target.clone().unwrap();
         let mut groups =
-            vec![Group { id: "local".to_string(), name: THIS_MACHINE.to_string(), machine: None, panes: local }];
+            vec![Group { id: "local".to_string(), name: THIS_MACHINE.to_string(), color_id: None, machine: None, panes: local }];
         for machine in &self.machines.all {
             let panes: Vec<PaneId> = remote.extract_if(.., |pane| machine.matches(&target(pane))).collect();
             let mut shown = machine.clone();
             shown.logins.retain(|login| self.shows_hidden || !login.is_hidden);
             if !panes.is_empty() || !shown.logins.is_empty() {
                 let (id, name) = (machine.id.clone(), machine.name.clone());
-                groups.push(Group { id, name, machine: Some(shown), panes });
+                groups.push(Group { color_id: Some(id.clone()), id, name, machine: Some(shown), panes });
             }
         }
         while let Some(first) = remote.first() {
             let host = target(first).host;
+            let color_id = Some(self.machines.id(&target(first)));
             let panes = remote.extract_if(.., |pane| target(pane).host == host).collect();
-            groups.push(Group { id: format!("host {host}"), name: host, machine: None, panes });
+            groups.push(Group { id: format!("host {host}"), name: host, color_id, machine: None, panes });
         }
         groups
     }
@@ -138,6 +142,7 @@ impl Term {
         self.machines.group();
         self.preferences.profiles.clone_from(&self.machines.profiles);
         self.preferences.hidden_hosts.clone_from(&self.machines.hidden);
+        self.preferences.machine_colors.clone_from(&self.machines.colors);
         self.preferences.save();
         self.refresh_sessions();
         self.settle();
@@ -147,16 +152,42 @@ impl Term {
         self.editor.as_ref().is_some_and(|editor| editor.window == key)
     }
 
-    fn login_menu(&mut self, key: &str, logins: Vec<Login>, place: impl Into<PopupAnchor>, tx: &mut Tx) {
-        let menu = if let [login] = &logins[..] {
+    /// Offers the logins, and the colors when the menu is for a whole machine.
+    fn login_menu(
+        &mut self,
+        key: &str,
+        logins: Vec<Login>,
+        machine: Option<String>,
+        place: impl Into<PopupAnchor>,
+        tx: &mut Tx,
+    ) {
+        let mut menu = if let [login] = &logins[..] {
             login_items(0, login)
         } else {
             let items = logins.iter().enumerate();
             items.fold(PopupMenu::new(), |menu, (index, login)| menu.submenu(&login.label, login_items(index, login)))
         };
+        if let Some(machine) = &machine {
+            let current = self.machines.colors.get(machine).copied();
+            let none = PopupItem::new("color none", "None").checked(current.is_none());
+            let colors = MachineColor::ALL.into_iter().fold(PopupMenu::new().item(none), |menu, color| {
+                let item = PopupItem::new(format!("color {}", color.id()), color.name());
+                menu.item(item.checked(current == Some(color)))
+            });
+            menu = if logins.is_empty() { colors } else { menu.separator().submenu("Color", colors) };
+        }
         let key = key.to_string();
         tx.popup_menu(menu, place, move |term: &mut Term, picked, tx| {
             let Some((index, action)) = picked.and_then(|picked| picked.split_once(' ')) else { return };
+            if index == "color" {
+                let machine = machine.clone().unwrap();
+                match MachineColor::from_id(action) {
+                    Some(color) => term.machines.colors.insert(machine, color),
+                    None => term.machines.colors.remove(&machine),
+                };
+                term.machines_changed();
+                return;
+            }
             let login = &logins[index.parse::<usize>().unwrap()];
             match (action, &login.source) {
                 ("tab", _) => term.connect(&key, login.connection.clone(), false),
@@ -255,7 +286,11 @@ fn header(term: &Term, key: &str, group: &Group) -> El {
     let is_local = group.id == "local";
     let logins = group.machine.as_ref().map(|machine| machine.logins.clone()).unwrap_or_default();
     let only = if let [only] = &logins[..] { Some(only.connection.clone()) } else { None };
-    let color = if is_open && !is_local { colors.connected_text } else { colors.secondary_text };
+    let machine_color = group.color_id.as_ref().and_then(|id| term.machines.colors.get(id)).copied();
+    let color = match machine_color {
+        None if !is_open || is_local => colors.secondary_text,
+        color => colors.machine(color),
+    };
     let name = text(&group.name).font(if is_open { medium(12.0) } else { font(12.0) }).color(color).truncate_middle();
     let (first, to_connect, window) = (group.panes.first().copied(), only.clone(), key.to_string());
     let name = row()
@@ -292,20 +327,18 @@ fn header(term: &Term, key: &str, group: &Group) -> El {
         let anchor = format!("logins-{}", group.id);
         let button = small_button(term, &anchor, &format!("{} logins", logins.len()));
         view = view.child(button.on_press(move |term: &mut Term, tx: &mut Tx| {
-            term.login_menu(&window, all.clone(), anchor.as_str(), tx);
+            term.login_menu(&window, all.clone(), None, anchor.as_str(), tx);
         }));
     } else {
         for login in &logins {
             view = view.child(login_button(term, key, &row_key, login));
         }
     }
-    if logins.is_empty() {
-        return view;
-    }
+    let Some(machine) = group.color_id.clone() else { return view };
     let window = key.to_string();
     // A menu at a point gets an AutoFill item from macOS. One at a view does not.
     view.on_secondary_press(move |term: &mut Term, _, tx| {
-        term.login_menu(&window, logins.clone(), row_key.as_str(), tx);
+        term.login_menu(&window, logins.clone(), Some(machine.clone()), row_key.as_str(), tx);
     })
 }
 
@@ -345,7 +378,7 @@ fn login_button(term: &Term, key: &str, row_key: &str, login: &Login) -> El {
         .opacity(if login.is_hidden { 0.5 } else { 1.0 })
         .on_press(move |term: &mut Term, _: &mut Tx| term.connect(&window, connection.clone(), false))
         .on_secondary_press(move |term: &mut Term, _, tx| {
-            term.login_menu(&menu_window, vec![menu_login.clone()], place.as_str(), tx);
+            term.login_menu(&menu_window, vec![menu_login.clone()], None, place.as_str(), tx);
         })
 }
 
@@ -361,7 +394,7 @@ fn session_row(term: &Term, window: &Window, group: &Group, id: PaneId) -> El {
         .filter(|status| matches!(status.state, State::Notice | State::Blocked))
         .and_then(|status| status.message.clone());
     let name = if session.name == group.name { "~" } else { &session.name };
-    let name_color = if session.kind == Kind::Remote { colors.connected_text } else { colors.text };
+    let name_color = if session.kind == Kind::Remote { colors.machine(session.machine_color) } else { colors.text };
     let (detail_font, detail_color) = match news {
         Some(news) => (medium(11.0), news.color(colors)),
         None => (font(11.0), colors.secondary_text),

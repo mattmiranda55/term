@@ -6,7 +6,6 @@ use crate::app::Term;
 use crate::commands::Command;
 use crate::drag::{self, Dragged, Spot};
 use crate::icons;
-use crate::session::Kind;
 use crate::shell::ProgramStatus;
 use crate::tabs::{Tab, tab_widths};
 use crate::window::{TITLE_BAR, Window};
@@ -41,7 +40,8 @@ struct Label {
     dot: Color,
     help: String,
     spoken: String,
-    is_remote: bool,
+    /// The color of the name, for a session on another machine.
+    machine: Option<Color>,
 }
 
 impl Term {
@@ -72,7 +72,7 @@ impl Term {
             dot: news.map_or(session.color(&self.colors), |news| news.color(&self.colors)),
             help: message.unwrap_or_else(|| session.location.clone()),
             spoken: session.spoken_name(),
-            is_remote: session.kind == Kind::Remote,
+            machine: session.target.as_ref().map(|_| self.colors.machine(session.machine_color)),
         }
     }
 }
@@ -183,15 +183,11 @@ fn tabs(term: &Term, window: &Window, accent: Color) -> El {
 }
 
 fn tab_view(term: &Term, window: &Window, tab: &Tab, width: f32) -> El {
-    let Label { name, extra, dot, help, spoken, is_remote } = term.label(window, tab);
+    let Label { name, extra, dot, help, spoken, machine } = term.label(window, tab);
     let colors = &term.colors;
     let is_selected = tab.id == window.selected;
     let id = tab.id;
-    let name_color = match (is_remote, is_selected) {
-        (true, _) => colors.connected_text,
-        (false, true) => colors.text,
-        (false, false) => colors.secondary_text,
-    };
+    let name_color = machine.unwrap_or(if is_selected { colors.text } else { colors.secondary_text });
     let height = TITLE_BAR - 2.0 * INSET;
     let mut words = row().key("words").w_full().h_full().pl(LEADING).pr(TRAILING).gap(7.0).items_center();
     words = words.child(text(name).font(name_font()).color(name_color).truncate_middle().min_w(0.0).shrink());
