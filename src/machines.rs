@@ -230,6 +230,16 @@ impl Machines {
         self.all.iter().find(|machine| machine.matches(target)).map_or(&target.host, |machine| &machine.name).clone()
     }
 
+    /// Connects to the same place again. None for a host that is not safe to put in a command.
+    pub fn connection(&self, target: &Target) -> Option<Connection> {
+        if let Some(login) = self.all.iter().find_map(|machine| machine.login(target)) {
+            return Some(login.connection.clone());
+        }
+        let Target { host, user, port } = target.clone();
+        let profile = Profile { name: host.clone(), host, user, port };
+        profile.problem().is_none().then(|| profile.connection())
+    }
+
     /// Picks up edits to ~/.ssh/config. Term never writes to that file.
     pub fn read_config(&mut self) {
         if system::is_offscreen() {

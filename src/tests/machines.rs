@@ -191,10 +191,16 @@ fn a_login_connects_in_a_new_tab() {
     assert_eq!(desk.typed(1), "ssh db\r");
     let session = &desk.runtime.state.panes[&panes(&desk)[1]].session;
     assert_eq!(session.name, "db", "a host that was just picked counts right away");
+    desk.command('d', false);
+    assert_eq!(desk.typed(2), "ssh db\r", "a split connects to the same machine");
+    desk.command('t', false);
+    assert_eq!(desk.typed(3), "", "a new tab does not");
+    desk.command('w', false);
+    desk.command('w', false);
 
     desk.click_on(&format!("logins-{web1}"));
     pick(&mut desk, "3 split");
-    assert_eq!(desk.typed(2), "ssh web1user\r");
+    assert_eq!(desk.typed(4), "ssh web1user\r");
     assert_eq!(desk.window().tabs.len(), 2);
 
     // Its name goes to the session that is open.
@@ -330,4 +336,16 @@ fn the_jump_box_closes() {
     assert!(!desk.has("jump"));
     desk.type_text("a");
     assert_eq!(desk.typed(0), "a");
+}
+
+#[test]
+fn a_place_can_be_connected_to_again() {
+    let machines = machines();
+    let command = |host: &str, user: &str, port: &str| {
+        let target = Target { host: host.to_string(), user: user.to_string(), port: port.to_string() };
+        machines.connection(&target).map(|connection| connection.command)
+    };
+    assert_eq!(command("db", "", "").as_deref(), Some("ssh db"));
+    assert_eq!(command("elsewhere.example.com", "me", "2222").as_deref(), Some("ssh -p 2222 me@elsewhere.example.com"));
+    assert_eq!(command("a;b", "", ""), None);
 }

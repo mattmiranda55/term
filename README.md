@@ -33,7 +33,7 @@ scripts/build-icon.swift
 - Dragging selects text and copies it. A double click picks a word and a triple click a line. Option selects a rectangle, and Shift selects when a program has the mouse.
 - Cmd+C, Cmd+V and Cmd+A copy, paste and select all. Pasting text that could run a command asks first. Cmd+Shift+K clears the screen.
 - Cmd+click opens web and mail links.
-- Cmd+T opens a tab and Cmd+N a window. Cmd+D splits to the right and Cmd+Shift+D below. Cmd+W closes the terminal that has the keyboard.
+- Cmd+T opens a tab and Cmd+N a window. Cmd+D splits to the right and Cmd+Shift+D below. New tabs and splits start in the folder you are in. A split of a terminal that is connected with ssh connects to the same machine. Cmd+W closes the terminal that has the keyboard.
 - Cmd+plus and Cmd+minus change the text size everywhere, and Cmd+0 puts it back.
 - Cmd+Shift+[ and ] and Cmd+1 to 9 switch tabs. Cmd+Option and an arrow key moves between splits.
 - Drag a tab along the row, onto a terminal, or out of the window. Drag the grip at the top of a terminal to move only that one.

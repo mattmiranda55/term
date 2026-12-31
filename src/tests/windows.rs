@@ -227,3 +227,22 @@ fn closing_and_quitting_ask_about_running_programs() {
     desk.command('w', false);
     assert!(desk.runtime.state.windows.is_empty() && desk.runtime.state.panes.is_empty());
 }
+
+#[test]
+fn new_tabs_and_splits_start_in_the_same_folder() {
+    let mut desk = Desk::new();
+    let folder = std::env::temp_dir().join(format!("term-folder-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.to_string_lossy().into_owned();
+    let location = |desk: &Desk| desk.runtime.state.panes[&focused(desk)].session.location.clone();
+    let home = location(&desk);
+    let first = focused(&desk);
+    desk.runtime.update(|term, _| term.panes.get_mut(&first).unwrap().session.location = path.clone());
+    desk.command('t', false);
+    assert_eq!(location(&desk), path);
+    desk.command('d', false);
+    assert_eq!(location(&desk), path);
+    std::fs::remove_dir(&folder).unwrap();
+    desk.command('t', false);
+    assert_eq!(location(&desk), home, "the folder is gone");
+}

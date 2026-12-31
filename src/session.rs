@@ -41,10 +41,13 @@ pub struct Facts<'a> {
 }
 
 impl Session {
-    /// A shell that is starting. Every shell starts at home.
+    /// A shell that is starting at home.
     pub fn starting() -> Session {
-        let location = std::env::home_dir().unwrap().to_string_lossy().into_owned();
-        Session { name: folder_name(&location), location, ..Session::default() }
+        Session::starting_in(&std::env::home_dir().unwrap().to_string_lossy())
+    }
+
+    pub fn starting_in(folder: &str) -> Session {
+        Session { name: folder_name(folder), location: folder.to_string(), ..Session::default() }
     }
 
     pub fn new(facts: Facts, old: &Session, machine_name: impl Fn(&Target) -> String) -> Session {

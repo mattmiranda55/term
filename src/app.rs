@@ -16,7 +16,7 @@ use crate::drag::{Dragged, Spot};
 use crate::machines::{Connection, Machines};
 use crate::make_room::MakeRoom;
 use crate::overlay::{self, Place, Resizing, Reveal};
-use crate::pane::{self, Pane};
+use crate::pane::{self, Pane, Start};
 use crate::preferences::Preferences;
 use crate::settings;
 use crate::shell::Style;
@@ -153,14 +153,14 @@ impl Term {
 
     /// A tab with a new shell in it.
     pub fn make_tab(&mut self) -> Tab {
-        self.make_connected_tab(None)
+        self.start_tab(Start::default())
     }
 
-    fn make_connected_tab(&mut self, connection: Option<Connection>) -> Tab {
+    fn start_tab(&mut self, start: Start) -> Tab {
         let (tab, pane) = (self.id(), self.id());
         let app = self.app.clone();
         let wake = Arc::new(move || app.wake());
-        self.panes.insert(pane, Pane::new(wake, self.style, self.option_is_alt, connection));
+        self.panes.insert(pane, Pane::new(wake, self.style, self.option_is_alt, start));
         Tab::new(tab, pane)
     }
 
@@ -224,24 +224,29 @@ impl Term {
 
     /// Opens a shell that connects, in a new tab or beside the terminal in use.
     pub fn connect(&mut self, key: &str, connection: Connection, in_split: bool) {
+        let start = Start { connection: Some(connection), ..Start::default() };
         if in_split {
-            self.split(key, Direction::Right, Some(connection));
+            self.split(key, Direction::Right, start);
         } else {
-            self.new_tab(key, Some(connection));
+            self.new_tab(key, start);
         }
+        self.follow_connection();
+    }
+
+    fn follow_connection(&mut self) {
         self.refresh_sessions();
         self.refresh_after(pane::CONNECTING);
         self.app.wake();
     }
 
-    fn new_tab(&mut self, key: &str, connection: Option<Connection>) {
-        let tab = self.make_connected_tab(connection);
+    fn new_tab(&mut self, key: &str, start: Start) {
+        let tab = self.start_tab(start);
         let window = self.window_mut(key).unwrap();
         window.insert(tab, window.selected_index() + 1);
         self.settle();
     }
 
-    fn split(&mut self, key: &str, side: Direction, connection: Option<Connection>) {
+    fn split(&mut self, key: &str, side: Direction, start: Start) {
         let window = self.window(key).unwrap();
         let Some(tab) = window.selected_tab() else { return };
         let (id, pane) = (tab.id, tab.focused);
@@ -249,7 +254,7 @@ impl Term {
             system::beep();
             return;
         }
-        let new = self.make_connected_tab(connection);
+        let new = self.start_tab(start);
         self.tab_mut(id).unwrap().insert(new, pane, side);
         self.settle();
     }
@@ -665,9 +670,20 @@ impl Term {
         let (pane, area, index, count) = (tab.focused, window.area, window.selected_index(), window.tabs.len());
         match command {
             Command::NewWindow => self.new_window(),
-            Command::NewTab => self.new_tab(key, None),
+            Command::NewTab => {
+                let start = Start { folder: self.panes[&pane].folder(), ..Start::default() };
+                self.new_tab(key, start);
+            }
             Command::Split(_) | Command::Focus(_) | Command::Jump | Command::Sidebar if is_overlay => {}
-            Command::Split(side) => self.split(key, side, None),
+            Command::Split(side) => {
+                let pane = &self.panes[&pane];
+                let connection = pane.session.target.as_ref().and_then(|target| self.machines.connection(target));
+                let connects = connection.is_some();
+                self.split(key, side, Start { folder: pane.folder(), connection });
+                if connects {
+                    self.follow_connection();
+                }
+            }
             Command::Jump => self.toggle_jump(key, tx),
             Command::Sidebar => self.toggle_sidebar(key),
             Command::Focus(direction) => match tab.neighbor(direction, area) {

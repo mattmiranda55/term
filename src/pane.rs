@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -64,6 +65,14 @@ pub struct Pane {
     is_stale: bool,
 }
 
+/// How a new terminal starts.
+#[derive(Default)]
+pub struct Start {
+    /// Home when there is none.
+    pub folder: Option<String>,
+    pub connection: Option<Connection>,
+}
+
 /// What a program asked for since the last look.
 #[derive(Default)]
 pub struct News {
@@ -99,7 +108,11 @@ fn font_name(name: &str) -> &'static str {
 }
 
 impl Pane {
-    pub fn new(wake: Waker, style: Style, option_is_alt: bool, connection: Option<Connection>) -> Pane {
+    pub fn new(wake: Waker, style: Style, option_is_alt: bool, start: Start) -> Pane {
+        let Start { folder, connection } = start;
+        // The folder can be gone by now, and a shell cannot start in it then.
+        let folder = folder.filter(|folder| Path::new(folder).is_dir());
+        let session = folder.map_or_else(Session::starting, |folder| Session::starting_in(&folder));
         Pane {
             wake,
             shell: None,
@@ -118,7 +131,7 @@ impl Pane {
             status_since: Instant::now(),
             connecting_until: connection.as_ref().map(|_| Instant::now() + CONNECTING),
             connection,
-            session: Session::starting(),
+            session,
             #[cfg(test)]
             fake_program: None,
             is_stale: false,
@@ -166,7 +179,7 @@ impl Pane {
             return;
         }
         let mut command = CommandBuilder::new_default_prog();
-        command.cwd(std::env::home_dir().unwrap());
+        command.cwd(&self.session.location);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         command.env("TERM_PROGRAM", "term");
@@ -293,6 +306,12 @@ impl Pane {
         let changed = session != self.session;
         self.session = session;
         changed
+    }
+
+    /// The folder on this machine, even while the terminal is connected to another one.
+    pub fn folder(&self) -> Option<String> {
+        let known = || (self.session.kind != Kind::Remote).then(|| self.session.location.clone());
+        self.shell.as_ref().and_then(Shell::folder).or_else(known)
     }
 
     pub fn title(&self) -> String {
