@@ -1,10 +1,75 @@
-# term (working name)
+<p align="center">
+  <img src="docs/icon.png" width="128" alt="">
+</p>
 
-A personal macOS terminal with normal windows, plus an overlay that opens on top of whatever you are using. It is written in Rust with [Rune](https://github.com/anomalyco/rune), so that it can run on Windows later.
+<h1 align="center">Term</h1>
 
-The first version was written in Swift. It is on the `swift-app` branch and is no longer updated.
+<p align="center">
+  A terminal with normal windows, and an overlay that opens on top of whatever you are using.<br>
+  The name is a placeholder.
+</p>
 
-## Build
+<p align="center">
+  <a href="https://github.com/mattmiranda55/term/actions/workflows/windows.yml"><img src="https://github.com/mattmiranda55/term/actions/workflows/windows.yml/badge.svg" alt="Windows build"></a>
+</p>
+
+![A window with two terminals side by side. The sidebar lists the sessions on each machine, and one of them needs you.](docs/window.png)
+
+- **Overlay:** Cmd+` drops a terminal over the app you are in, and hides it again.
+- **Splits you can drag:** drop a tab onto a terminal to put them side by side, or out of the window to give it its own.
+- **Machines:** the sidebar groups sessions by the machine they are on, and connects to the hosts in `~/.ssh/config`.
+- **AI tools:** see which ones are working and which ones need you, and get an alert when you are looking elsewhere.
+- **Layouts:** save a tab with its splits, folders and ssh connections, and open it again with a shortcut.
+- **Quiet when idle:** nothing is drawn until something changes.
+
+It is written in Rust with [Rune](https://github.com/anomalyco/rune), and uses Ghostty's `libghostty-vt` for the terminal itself.
+
+## The overlay
+
+![The overlay with one tab, showing a finished test run](docs/overlay.png)
+
+It has its own tabs, and a button that turns a tab into a window. Drag its free edges to resize it. The settings choose the edge of the screen it opens from and how much shows through.
+
+"Make room" in its settings shrinks the window you are using while the overlay is open. macOS asks for Accessibility permission first. The build is signed without a certificate, so macOS can ask again after a rebuild.
+
+## Jump to anything
+
+![The jump box, listing sessions, a saved layout and a machine](docs/jump.png)
+
+Cmd+K finds a session, a layout or a machine by name.
+
+## Shortcuts
+
+| Keys | What they do |
+| --- | --- |
+| Cmd+` | Show, focus or hide the overlay, from any app |
+| Cmd+Shift+` | Go to the session that most needs you, from any app |
+| Cmd+K | Jump to a session, layout or machine |
+| Cmd+Ctrl+S | Show or hide the sidebar |
+| Cmd+N, Cmd+T | New window, new tab |
+| Cmd+D, Cmd+Shift+D | Split to the right, split below |
+| Cmd+Option+arrow | Move between splits |
+| Cmd+Shift+[ and ], Cmd+1 to 9 | Switch tabs |
+| Cmd+W | Close the terminal that has the keyboard |
+| Cmd+Shift+S | Save the tab as a layout |
+| Cmd+Option+1 to 9 | Open a layout in a new tab |
+| Cmd+F | Find text, also in the history |
+| Return, Shift+Return | Next older match, next newer match |
+| Cmd+plus, Cmd+minus, Cmd+0 | Larger, smaller and normal text |
+| Cmd+Shift+K | Clear the screen |
+| Cmd+click | Open a web or mail link |
+| Cmd+, | Settings: themes, colors, font, cursor, overlay, layouts, start at login |
+
+## Good to know
+
+- New tabs and splits start in the folder you are in. A split of a terminal that is connected with ssh connects to the same machine.
+- Dragging selects text and copies it. A double click picks a word and a triple click a line. Option selects a rectangle, and Shift selects when a program has the mouse.
+- Pasting text that could run a command asks first.
+- Each terminal keeps about 10,000 lines of history.
+- After you quit, the next start opens the same windows, tabs and splits in the same folders, and connects ssh again. Programs do not start again, and old output is gone.
+- Closing the last window leaves the app running. Click the Dock icon to open one again.
+
+## Build for macOS
 
 Needs Xcode, [rustup](https://rustup.rs) and Zig 0.17. The first build downloads Rune.
 
@@ -16,39 +81,19 @@ scripts/build-app.sh
 open build/Term.app
 ```
 
-Quit the Swift version first if it is running. Both use Cmd+`.
+## Build for Windows
 
-The icon is drawn in `icon/icon.svg`. After changing it, make the icon file again and build:
+GitHub Actions builds `term.exe` after every push. Open the newest run on the [Windows page](https://github.com/mattmiranda55/term/actions/workflows/windows.yml) and download `term-windows-x64` at the bottom. GitHub asks you to sign in first, and keeps each download for 90 days.
+
+To build it yourself, install [rustup](https://rustup.rs), the Visual Studio C++ build tools, Zig 0.17 and Git, then run this in Git Bash:
 
 ```bash
-scripts/build-icon.swift
+scripts/get-rune.sh && cargo build --release
 ```
 
-## Using it
+Shortcuts use Ctrl+Shift in place of Cmd, and Alt in place of Shift or Option. The overlay opens with Ctrl+`, and Ctrl+Shift+` goes to the session that needs you.
 
-- Cmd+` opens the overlay, focuses it when another app has the keyboard, or hides it. It has its own tabs, and a button that turns a tab into a window.
-- Drag the free edges of the overlay to resize it. The settings choose the edge of the screen it opens from.
-- "Make room" in the overlay's settings shrinks the window you are using while the overlay is open. macOS asks for
-  Accessibility permission first. The build is signed without a certificate, so macOS can ask again after a rebuild.
-- Dragging selects text and copies it. A double click picks a word and a triple click a line. Option selects a rectangle, and Shift selects when a program has the mouse.
-- Cmd+C, Cmd+V and Cmd+A copy, paste and select all. Pasting text that could run a command asks first. Cmd+Shift+K clears the screen.
-- Cmd+click opens web and mail links.
-- Cmd+F finds text in the terminal and in its history, which keeps about 10,000 lines. Return or Cmd+G goes to the next older match, and Shift+Return or Cmd+Shift+G to the next newer one. Escape closes the bar.
-- Cmd+T opens a tab and Cmd+N a window. Cmd+D splits to the right and Cmd+Shift+D below. New tabs and splits start in the folder you are in. A split of a terminal that is connected with ssh connects to the same machine. Cmd+W closes the terminal that has the keyboard.
-- Cmd+plus and Cmd+minus change the text size everywhere, and Cmd+0 puts it back.
-- Cmd+Shift+[ and ] and Cmd+1 to 9 switch tabs. Cmd+Option and an arrow key moves between splits.
-- Cmd+Shift+S saves the tab you are in as a layout: its splits, their sizes, the folder of each terminal and its ssh connection. Cmd+Option+1 to 9 opens a layout in a new tab, and Cmd+K finds it by name. The settings list them and can remove them.
-- Drag a tab along the row, onto a terminal, or out of the window. Drag the grip at the top of a terminal to move only that one.
-- After you quit, the next start opens the same windows, tabs and splits in the same folders, and connects ssh again. Programs do not start again, and old output is gone.
-- Closing the last window leaves the app running. Click the Dock icon to open one again.
-- Cmd+Ctrl+S shows the sidebar: every session by machine, with buttons to connect to the hosts in `~/.ssh/config` and
-  to the machines you add. Right-click a machine for more.
-- Cmd+K jumps to a session or connects to a machine.
-- Cmd+Shift+` goes to the AI tool that most needs you, from any app. A session you are not looking at also
-  sends an alert when it needs you.
-- The icon in the menu bar opens a window, the overlay or the settings.
-- Cmd+, opens the settings: themes, your own colors, font, cursor, how the overlay looks, and start at login.
-- Cmd+Q quits.
+The Windows version compiles, but it has not been used on a PC yet. "Make room" is missing there. Term also cannot tell which folder a shell is in on Windows, so new tabs, layouts and reopened windows start in your home folder.
 
 ## Decisions
 
@@ -76,26 +121,23 @@ Time 100 MB of output, without drawing it:
 cargo test --release speed -- --ignored --nocapture
 ```
 
-Draw a sample screen to a file:
+Draw a screen to a file. `--list-windows` shows the names that `--window` takes. The pictures above come from the scene `readme`.
 
 ```bash
-cargo run -- --scene sample --list-windows
-cargo run -- --window window-14 --snap build/window.png --scene sample --scale 2
+cargo run -- --scene readme --list-windows
 ```
 
-## Left out
+```bash
+cargo run -- --window window-12 --snap docs/window.png --scene readme --scale 2
+```
 
-"Make room" works on macOS only. On Windows its settings are hidden.
+The steps to measure CPU use, and to compare it with iTerm2, are in [benchmarks/README.md](benchmarks/README.md).
 
 ## Parts
 
-- Rune at commit `d139a5f`, cloned into `vendor/rune` by the build script.
-- [libghostty-rs](https://github.com/uzaaft/libghostty-rs) for the terminal, which builds Ghostty's `libghostty-vt` with Zig 0.17.
+- [Rune](https://github.com/anomalyco/rune) at the commit in `scripts/get-rune.sh`, cloned into `vendor/rune`.
+- [libghostty-rs](https://github.com/uzaaft/libghostty-rs) for the terminal, which builds Ghostty's `libghostty-vt` with Zig.
 - [portable-pty](https://crates.io/crates/portable-pty) for the shell process.
-
-## Benchmarks
-
-The numbers in [benchmarks/results.md](benchmarks/results.md) compare the Swift version with iTerm2. The steps to repeat them for this version are in [benchmarks/README.md](benchmarks/README.md).
 
 ## Opening a downloaded copy
 

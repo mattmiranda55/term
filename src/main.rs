@@ -58,7 +58,7 @@ fn main() {
 #[cfg(debug_assertions)]
 mod sample;
 #[cfg(debug_assertions)]
-use sample::sample;
+use sample::{readme, sample};
 
 #[cfg(test)]
 mod tests;

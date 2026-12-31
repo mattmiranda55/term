@@ -1036,6 +1036,7 @@ pub fn app() -> App<Term> {
         #[cfg(debug_assertions)]
         scenes: &[
             ("sample", crate::sample),
+            ("readme", crate::readme),
             ("overlay-settings", |term| {
                 crate::sample(term);
                 term.preferences.makes_room = true;

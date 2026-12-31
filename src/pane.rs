@@ -60,6 +60,8 @@ pub struct Pane {
     connection: Option<Connection>,
     connecting_until: Option<Instant>,
     pub session: Session,
+    /// Keeps its made up session, for a picture.
+    pub is_posed: bool,
     #[cfg(test)]
     pub fake_program: Option<String>,
     /// The rows are older than the screen, because the pane was hidden.
@@ -133,6 +135,7 @@ impl Pane {
             connecting_until: connection.as_ref().map(|_| Instant::now() + CONNECTING),
             connection,
             session,
+            is_posed: false,
             #[cfg(test)]
             fake_program: None,
             is_stale: false,
@@ -282,6 +285,9 @@ impl Pane {
 
     /// Looks up what the shell is doing. Returns whether that changed.
     pub fn refresh_session(&mut self, machine_name: impl Fn(&Target) -> String) -> bool {
+        if self.is_posed {
+            return false;
+        }
         let Some(shell) = &self.shell else { return false };
         let program = shell.running_program();
         #[cfg(test)]
