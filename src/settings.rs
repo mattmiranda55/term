@@ -497,7 +497,7 @@ fn make_room(term: &Term, k: &Kit) -> Vec<El> {
 // General
 
 fn general(term: &Term, k: &Kit) -> Vec<El> {
-    let Preferences { alerts_when_needed, alerts_when_done, .. } = term.preferences;
+    let Preferences { alerts_when_needed, alerts_when_done, alerts_for_messages, .. } = term.preferences;
     let needed = switch(k, "alerts-needed", "Alert when one needs you", alerts_when_needed, |term| {
         term.preferences.alerts_when_needed ^= true;
         term.preferences.save();
@@ -506,10 +506,19 @@ fn general(term: &Term, k: &Kit) -> Vec<El> {
         term.preferences.alerts_when_done ^= true;
         term.preferences.save();
     });
+    let messages = switch(k, "alerts-messages", "Show messages from other programs", alerts_for_messages, |term| {
+        term.preferences.alerts_for_messages ^= true;
+        term.preferences.save();
+    });
     let about = "Works with Claude Code, Codex, OpenCode, Pi and any other tool that reports its status. \
                  You get no alert for a terminal you are looking at.";
-    let mut alerts = vec![line(k, "Alert when one needs you", about, needed), line(k, "Alert when one finishes", "", done)];
-    if term.page.alerts_blocked && (alerts_when_needed || alerts_when_done) {
+    let about_messages = "For tools that send notifications instead, such as Gemini CLI. Turn them on in the tool first.";
+    let mut alerts = vec![
+        line(k, "Alert when one needs you", about, needed),
+        line(k, "Alert when one finishes", "", done),
+        line(k, "Show messages from other programs", about_messages, messages),
+    ];
+    if term.page.alerts_blocked && term.preferences.has_alerts() {
         let open = Button::new("Open System Settings").on_press(|_: &mut Term, _: &mut Tx| system::open_alert_settings());
         alerts.push(line(k, "Your system is blocking these", "Allow Term under Notifications.", open.build(k)));
     }

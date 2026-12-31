@@ -67,5 +67,5 @@ fn a_status_replaces_the_program_name() {
 #[test]
 fn programs_are_named_the_way_people_write_them() {
     let name = |app: &str| ProgramStatus { state: State::Idle, app: Some(app.to_string()), message: None }.app_name();
-    assert_eq!(["codex", "opencode", "pi", "claude-code"].map(name), ["Codex", "OpenCode", "Pi", "Claude Code"]);
+    assert_eq!(["codex", "opencode", "openclaw", "claude-code"].map(name), ["Codex", "OpenCode", "OpenClaw", "Claude Code"]);
 }

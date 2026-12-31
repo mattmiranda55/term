@@ -41,6 +41,7 @@ pub struct Preferences {
     pub room_changes: Vec<SavedChange>,
     pub alerts_when_needed: bool,
     pub alerts_when_done: bool,
+    pub alerts_for_messages: bool,
     pub profiles: Vec<Profile>,
     /// The hosts in ~/.ssh/config that the sidebar leaves out.
     pub hidden_hosts: BTreeSet<String>,
@@ -96,6 +97,7 @@ impl Preferences {
                 .collect(),
             alerts_when_needed: store.get("alertsWhenNeeded").unwrap_or(true),
             alerts_when_done: store.get("alertsWhenDone").unwrap_or(false),
+            alerts_for_messages: store.get("alertsForMessages").unwrap_or(true),
             profiles: profiles
                 .into_iter()
                 .map(|[name, host, user, port]| Profile { name, host, user, port })
@@ -105,6 +107,10 @@ impl Preferences {
             error: None,
             store,
         }
+    }
+
+    pub fn has_alerts(&self) -> bool {
+        self.alerts_when_needed || self.alerts_when_done || self.alerts_for_messages
     }
 
     pub fn placement(&self) -> Option<WindowPlacement> {
@@ -136,6 +142,7 @@ impl Preferences {
             room_changes,
             alerts_when_needed,
             alerts_when_done,
+            alerts_for_messages,
             profiles,
             hidden_hosts,
             frame,
@@ -165,6 +172,7 @@ impl Preferences {
         put(store, "roomChanges", Some(changes))?;
         put(store, "alertsWhenNeeded", Some(*alerts_when_needed))?;
         put(store, "alertsWhenDone", Some(*alerts_when_done))?;
+        put(store, "alertsForMessages", Some(*alerts_for_messages))?;
         put(store, "sshProfiles", Some(profiles))?;
         put(store, "hiddenSSHHosts", Some(hidden))?;
         put(store, "windowFrame", *frame)

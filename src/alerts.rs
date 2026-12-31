@@ -32,15 +32,19 @@ impl Alert {
     pub fn new(session: &Session, preferences: &Preferences) -> Option<Alert> {
         let status = session.status.as_ref()?;
         let name = status.app_name();
+        let place = match &session.target {
+            Some(target) => format!("{} on {}", session.name, target.host),
+            None => session.name.clone(),
+        };
+        if status.state == State::Notice {
+            let body = status.message.clone().filter(|_| preferences.alerts_for_messages)?;
+            return Some(Alert { title: place, body });
+        }
         let title = match status.state {
             State::Blocked if preferences.alerts_when_needed => format!("{name} needs you"),
             State::Error if preferences.alerts_when_needed => format!("{name} stopped with an error"),
             State::Done if preferences.alerts_when_done => format!("{name} is done"),
             _ => return None,
-        };
-        let place = match &session.target {
-            Some(target) => format!("{} on {}", session.name, target.host),
-            None => session.name.clone(),
         };
         let body = match &status.message {
             Some(message) => format!("{place}\n{}", capitalized(message)),
@@ -64,7 +68,7 @@ impl Alerts {
     /// The system asks the user once, and remembers the answer. Call it while the user is starting a program, not
     /// when they are away.
     pub fn ask_for_permission(&mut self, preferences: &Preferences) {
-        if self.has_asked || !(preferences.alerts_when_needed || preferences.alerts_when_done) {
+        if self.has_asked || !preferences.has_alerts() {
             return;
         }
         self.has_asked = true;

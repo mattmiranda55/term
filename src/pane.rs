@@ -228,14 +228,37 @@ impl Pane {
             found.status = status != self.status;
             self.status = status;
         }
+        if news.message.is_some() {
+            found.status |= self.notice(news.message);
+            found.session |= found.status;
+        } else if news.bell {
+            found.session |= self.notice(None);
+        }
         found
     }
 
-    /// Finished work is only news until the user has seen it. Returns whether it was.
+    /// Marks the terminal until the user has seen it. Returns whether it did.
+    fn notice(&mut self, message: Option<String>) -> bool {
+        match &self.status {
+            // Tools that report a status often send these too, and the status says more.
+            Some(status) if status.state != State::Notice => return false,
+            Some(_) if message.is_none() => return false,
+            _ => {}
+        }
+        self.status = Some(ProgramStatus { state: State::Notice, app: None, message });
+        self.status_since = Instant::now();
+        true
+    }
+
+    /// Finished work and messages are only news until the user has seen them. Returns whether there were any.
     pub fn see(&mut self) -> bool {
         match &mut self.status {
             Some(status) if status.state == State::Done => {
                 status.state = State::Idle;
+                true
+            }
+            Some(status) if status.state == State::Notice => {
+                self.status = None;
                 true
             }
             _ => false,
@@ -250,7 +273,8 @@ impl Pane {
         let program = program.or(self.fake_program.clone());
         if program.is_none() {
             shell.forget_status();
-            self.status = None;
+            // A message can be the last thing a program does.
+            self.status.take_if(|status| status.state != State::Notice);
         }
         // A host that was just picked counts, so the sidebar does not change twice.
         let running = shell.running_command().and_then(|command| Target::from_command(&command));

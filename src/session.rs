@@ -102,6 +102,7 @@ impl Session {
 
     pub fn spoken_name(&self) -> String {
         match (&self.status, self.kind) {
+            (Some(status), _) if status.state == State::Notice => format!("{}, {}", self.name, status.label()),
             (Some(status), _) => format!("{}, {} {}", self.name, status.app_name(), status.label()),
             (None, Kind::Ready) => self.name.clone(),
             (None, Kind::Running) => format!("{}, running {}", self.name, self.detail),
@@ -115,7 +116,7 @@ impl ProgramStatus {
         match self.state {
             State::Idle | State::Done => colors.open,
             State::Working => colors.running,
-            State::Blocked => colors.attention,
+            State::Notice | State::Blocked => colors.attention,
             State::Error => colors.failed,
         }
     }
@@ -125,6 +126,8 @@ impl ProgramStatus {
             State::Idle => "ready",
             State::Working => "working",
             State::Done => "done",
+            State::Notice if self.message.is_some() => "message",
+            State::Notice => "bell",
             State::Blocked => "needs you",
             State::Error => "stopped",
         }
@@ -144,6 +147,7 @@ impl ProgramStatus {
     pub fn app_name(&self) -> String {
         match self.app.as_deref() {
             Some("opencode") => "OpenCode".to_string(),
+            Some("openclaw") => "OpenClaw".to_string(),
             Some(app) => app.split('-').map(capitalized).collect::<Vec<_>>().join(" "),
             None => "Program".to_string(),
         }

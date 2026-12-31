@@ -54,7 +54,8 @@ scripts/build-icon.swift
 - The sidebar reads hosts from `~/.ssh/config` and never writes to it. Machines added in Term are kept in its own settings, without passwords.
 - Connecting types `ssh` into a new local shell, so you are back at a local prompt when the connection ends.
 - Closing a window, tab or split ends its shell and everything running in it. Hiding the overlay does not.
-- AI tools tell Term whether they are working, need you or are done through the program status messages (OSC 7501), an open standard. Claude Code, Codex, OpenCode, Pi and Crush send them. There is nothing to install in them, and nothing in Term is made for only one of them.
+- AI tools tell Term whether they are working, need you or are done through the program status messages (OSC 7501), an open standard. Claude Code, Codex, Copilot CLI, OpenCode, Pi, Crush, Goose, Qwen Code and OpenClaw send them. There is nothing to install in them, and nothing in Term is made for only one of them.
+- Programs that send no status can still send a notification (OSC 9 or OSC 777) or ring the bell. Both mark the terminal until you look at it, and a notification also becomes an alert. Gemini CLI sends notifications once `general.enableNotifications` is on in its settings. Neither one says whether the program needs you or is done, so Term does not guess. They are ignored from a program that sends a status.
 - The app is signed ad hoc, never with a certificate.
 
 ## Tests

@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use libghostty_vt::color::Rgb;
 use libghostty_vt::effect::{
-    ClipboardWrite, OnBell, OnClipboardWrite, OnProgramStatus, OnPtyWrite, OnReset, OnTitleChanged,
-    ProgramStatus as Report, ProgramStatusKind, ProgramStatusState,
+    ClipboardWrite, DesktopNotification, OnBell, OnClipboardWrite, OnDesktopNotification, OnProgramStatus, OnPtyWrite,
+    OnReset, OnTitleChanged, ProgramStatus as Report, ProgramStatusKind, ProgramStatusState,
 };
 use libghostty_vt::fmt::{Format, Formatter};
 use libghostty_vt::key::{Action, Encoder, Event, Key, Mods, OptionAsAlt};
@@ -57,6 +57,8 @@ pub enum State {
     Idle,
     Working,
     Done,
+    /// Sent a message or rang the bell, without saying what it is doing.
+    Notice,
     Error,
     /// Cannot go on until the user does something.
     Blocked,
@@ -69,6 +71,8 @@ pub struct News {
     pub bell: bool,
     /// `Some(None)` when the program takes its status back.
     pub status: Option<Option<ProgramStatus>>,
+    /// A notification that a program asked the terminal to show.
+    pub message: Option<String>,
     pub copied: Option<String>,
 }
 
@@ -197,6 +201,16 @@ impl OnTitleChanged for Listener {
 impl OnBell for Listener {
     fn on_bell(&mut self, _: &Terminal<'_>) {
         self.news.lock().unwrap().bell = true;
+    }
+}
+
+impl OnDesktopNotification for Listener {
+    fn on_desktop_notification<'t>(&mut self, _: &'t Terminal<'_>, notification: DesktopNotification<'t>) {
+        let parts = [notification.title(), notification.body()].map(String::from_utf8_lossy);
+        let parts: Vec<&str> = parts.iter().map(|part| part.trim()).filter(|part| !part.is_empty()).collect();
+        if !parts.is_empty() {
+            self.news.lock().unwrap().message = Some(parts.join(": "));
+        }
     }
 }
 
@@ -348,6 +362,7 @@ impl Shell {
             .and_then(|effects| effects.with_on_pty_write())
             .and_then(|effects| effects.with_on_title_changed())
             .and_then(|effects| effects.with_on_bell())
+            .and_then(|effects| effects.with_on_desktop_notification())
             .and_then(|effects| effects.with_on_reset())
             .and_then(|effects| effects.with_on_program_status())
             .and_then(|effects| effects.with_on_clipboard_write())

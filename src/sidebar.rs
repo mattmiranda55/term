@@ -356,8 +356,10 @@ fn session_row(term: &Term, window: &Window, group: &Group, id: PaneId) -> El {
     let is_selected = tab.id == window.selected && tab.focused == id;
     let status = session.status.as_ref();
     let news = status.filter(|status| status.is_news());
-    // What the program is waiting for.
-    let request = status.filter(|status| status.state == State::Blocked).and_then(|status| status.message.clone());
+    // What the program is waiting for, or the message it sent.
+    let request = status
+        .filter(|status| matches!(status.state, State::Notice | State::Blocked))
+        .and_then(|status| status.message.clone());
     let name = if session.name == group.name { "~" } else { &session.name };
     let name_color = if session.kind == Kind::Remote { colors.connected_text } else { colors.text };
     let (detail_font, detail_color) = match news {
