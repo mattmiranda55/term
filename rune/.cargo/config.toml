@@ -1,0 +1,6 @@
+[build]
+target-dir = "../build/rune"
+
+# The crate would build Ghostty in debug mode because the release profile keeps line tables.
+[env]
+LIBGHOSTTY_VT_SYS_OPTIMIZE = "ReleaseFast"

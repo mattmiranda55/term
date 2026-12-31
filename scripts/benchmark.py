@@ -21,9 +21,14 @@ SECONDS_TO_SWITCH = 8
 
 APPS = {
     "Term": ["/Term.app/Contents/MacOS/Term"],
+    "Term Rune": ["/Term Rune.app/Contents/MacOS/term-rune"],
     "iTerm2": ["/iTerm.app/Contents/", "/iTermServer"],
 }
-MAIN_PROGRAM = {"Term": "/Term.app/Contents/MacOS/Term", "iTerm2": "/iTerm.app/Contents/MacOS/iTerm2"}
+MAIN_PROGRAM = {
+    "Term": "/Term.app/Contents/MacOS/Term",
+    "Term Rune": "/Term Rune.app/Contents/MacOS/term-rune",
+    "iTerm2": "/iTerm.app/Contents/MacOS/iTerm2",
+}
 
 WORK = [
     ("Idle shell", "Open one window with a new shell and leave it at the prompt."),
@@ -158,7 +163,7 @@ def output_of(*command):
 
 
 def version(app):
-    if app == "Term":
+    if app != "iTerm2":
         return output_of("git", "-C", str(ROOT), "rev-parse", "--short", "HEAD")
     path = next(command for _, _, command in processes() if MAIN_PROGRAM["iTerm2"] in command)
     info = pathlib.Path(path.split("/Contents/")[0]) / "Contents" / "Info.plist"
@@ -291,7 +296,7 @@ def flood():
         while view:
             view = view[os.write(1, view):]
     elapsed = time.monotonic() - start
-    name = {"iTerm.app": "iTerm2", "ghostty": "Term"}[os.environ["TERM_PROGRAM"]]
+    name = {"iTerm.app": "iTerm2", "ghostty": "Term", "term-rune": "Term Rune"}[os.environ["TERM_PROGRAM"]]
     speed = count * len(block) / elapsed / 1e6
     text = f"{name}: 100 MB in {elapsed:.2f} s, {speed:.0f} MB/s, {size.columns}x{size.lines} window"
     save(f"\nFlood, {text}\n")

@@ -1,0 +1,14 @@
+[package]
+name = "term-rune"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rune = { path = "../vendor/rune/crates/rune" }
+libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "d02969b987f5bb413bff1a08e42c5ad70af4acf8", features = ["vendored"] }
+portable-pty = "0.9.0"
+
+[profile.release]
+debug = "line-tables-only"
+
+[workspace]
