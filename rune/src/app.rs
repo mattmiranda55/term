@@ -1,0 +1,654 @@
+//! Everything that is open, and what the user can do with it.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use rune::{
+    App, AppHandle, AppSpec, CloseResponse, Ime, KeyEvent, QuitResponse, SharedWindowSpec, Titlebar, Tx, WindowHandle,
+};
+
+use crate::commands::{self, Command};
+use crate::drag::{Dragged, Spot};
+use crate::overlay;
+use crate::pane::{self, Pane};
+use crate::shell::Style;
+use crate::system;
+use crate::tabs::{Direction, PaneId, Rect, Tab, TabId};
+use crate::theme::{Colors, Look};
+use crate::window::{self, Window};
+
+/// The overlay is the app's first window, which Rune calls this.
+pub const OVERLAY: &str = "main";
+
+/// Sessions are looked up again this long after a terminal in view changes, and after a hidden one does.
+const REFRESH: Duration = Duration::from_millis(200);
+const HIDDEN_REFRESH: Duration = Duration::from_secs(1);
+
+pub struct Term {
+    pub app: AppHandle<Term>,
+    pub colors: Colors,
+    pub style: Style,
+    pub panes: BTreeMap<PaneId, Pane>,
+    pub overlay: Window,
+    pub is_overlay_open: bool,
+    overlay_handle: Arc<Mutex<Option<WindowHandle>>>,
+    /// In the order they were opened.
+    pub windows: Vec<Window>,
+    option_is_alt: bool,
+    /// The tab that was selected when a drag of it began, while another one shows in its window.
+    pub stepped_aside: Option<TabId>,
+    next_id: u64,
+    refresh_at: Option<Instant>,
+}
+
+impl Term {
+    pub fn new(app: AppHandle<Term>, overlay_handle: Arc<Mutex<Option<WindowHandle>>>) -> Term {
+        let look = Look::default();
+        let colors = look.colors();
+        let (width, height) = overlay::SIZE;
+        Term {
+            app,
+            style: pane::style(&look, &colors),
+            colors,
+            panes: BTreeMap::new(),
+            overlay: Window::new(OVERLAY.to_string(), None, Rect::new(0.0, 0.0, width, height)),
+            is_overlay_open: false,
+            overlay_handle,
+            windows: Vec::new(),
+            option_is_alt: false,
+            stepped_aside: None,
+            next_id: 1,
+            refresh_at: None,
+        }
+    }
+
+    fn id(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    // Finding things
+
+    pub fn window(&self, key: &str) -> Option<&Window> {
+        if key == OVERLAY { Some(&self.overlay) } else { self.windows.iter().find(|window| window.key == key) }
+    }
+
+    pub fn window_mut(&mut self, key: &str) -> Option<&mut Window> {
+        if key == OVERLAY { Some(&mut self.overlay) } else { self.windows.iter_mut().find(|window| window.key == key) }
+    }
+
+    fn all_windows(&self) -> impl Iterator<Item = &Window> {
+        std::iter::once(&self.overlay).chain(&self.windows)
+    }
+
+    pub fn window_of_tab(&self, tab: TabId) -> Option<&Window> {
+        self.all_windows().find(|window| window.tabs.iter().any(|open| open.id == tab))
+    }
+
+    pub fn window_of_pane(&self, pane: PaneId) -> Option<&Window> {
+        self.all_windows().find(|window| window.tabs.iter().any(|tab| tab.contains(pane)))
+    }
+
+    /// The window with the keyboard.
+    fn focused_window(&self) -> Option<&Window> {
+        self.all_windows().find(|window| window.is_focused)
+    }
+
+    fn focused_pane(&mut self, key: &str) -> Option<&mut Pane> {
+        let pane = self.window(key)?.selected_tab()?.focused;
+        self.panes.get_mut(&pane)
+    }
+
+    fn is_shown(&self, window: &Window) -> bool {
+        window.key != OVERLAY || self.is_overlay_open
+    }
+
+    // Opening and closing
+
+    /// A tab with a new shell in it.
+    pub fn make_tab(&mut self) -> Tab {
+        let (tab, pane) = (self.id(), self.id());
+        let app = self.app.clone();
+        let wake = Arc::new(move || app.wake());
+        self.panes.insert(pane, Pane::new(wake, self.style, self.option_is_alt));
+        Tab::new(tab, pane)
+    }
+
+    pub fn new_window(&mut self) {
+        let tab = self.make_tab();
+        let last = self.windows.last().and_then(|window| window.handle.as_ref()?.placement());
+        let position = last.map(|last| {
+            let (x, y) = last.position;
+            (f64::from(x) / last.scale + 24.0, f64::from(y) / last.scale + 24.0)
+        });
+        self.open_window(tab, position, None);
+    }
+
+    /// The position is the top left corner, in points.
+    pub fn open_window(&mut self, tab: Tab, position: Option<(f64, f64)>, size: Option<(f32, f32)>) {
+        let key = format!("window-{}", self.id());
+        let (width, height) = size.unwrap_or(window::SIZE);
+        let spec = window_spec(&key, (width, height));
+        let spec = match position {
+            Some(position) => spec.logical_position(position),
+            None => spec.centered(),
+        };
+        let handle = self.app.open_shared_window(spec);
+        // The first layout corrects these. Without them, the first picture of the window would be empty.
+        let area = Rect::new(0.0, window::TITLE_BAR, width, height - window::TITLE_BAR);
+        let mut window = Window::new(key, Some(handle), area);
+        window.bar_width = width;
+        window.selected = tab.id;
+        window.tabs.push(tab);
+        self.windows.push(window);
+        self.settle();
+    }
+
+    fn new_tab(&mut self, key: &str) {
+        let tab = self.make_tab();
+        let window = self.window_mut(key).unwrap();
+        window.insert(tab, window.selected_index() + 1);
+        self.settle();
+    }
+
+    fn split(&mut self, key: &str, side: Direction) {
+        let window = self.window(key).unwrap();
+        let Some(tab) = window.selected_tab() else { return };
+        let (id, pane) = (tab.id, tab.focused);
+        if !tab.can_split(pane, side, window.area) {
+            system::beep();
+            return;
+        }
+        let new = self.make_tab();
+        self.tab_mut(id).unwrap().insert(new, pane, side);
+        self.settle();
+    }
+
+    pub fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
+        let windows = std::iter::once(&mut self.overlay).chain(&mut self.windows);
+        windows.flat_map(|window| &mut window.tabs).find(|tab| tab.id == id)
+    }
+
+    /// Takes a tab out of its window. Its shells keep running. An empty window closes.
+    pub fn take_tab(&mut self, id: TabId, tx: &mut Tx) -> Option<Tab> {
+        let key = self.window_of_tab(id)?.key.clone();
+        let window = self.window_mut(&key).unwrap();
+        let tab = window.remove(id);
+        if window.tabs.is_empty() {
+            self.close_window(&key, tx);
+        }
+        Some(tab)
+    }
+
+    fn close_window(&mut self, key: &str, tx: &mut Tx) {
+        if key == OVERLAY {
+            self.is_overlay_open = false;
+        } else {
+            self.windows.retain(|window| window.key != key);
+        }
+        tx.in_window(key, |tx| tx.close_window());
+    }
+
+    /// Ends every shell in a tab.
+    pub fn close_tab(&mut self, id: TabId, tx: &mut Tx) {
+        if let Some(tab) = self.take_tab(id, tx) {
+            self.end(&tab);
+        }
+        self.settle();
+    }
+
+    fn end(&mut self, tab: &Tab) {
+        for pane in tab.panes() {
+            self.panes.remove(&pane);
+        }
+    }
+
+    /// Ends one shell, and closes its tab when it was the last one there.
+    pub fn close_pane(&mut self, pane: PaneId, tx: &mut Tx) {
+        let window = self.window_of_pane(pane).unwrap();
+        let tab = window.tabs.iter().find(|tab| tab.contains(pane)).unwrap().id;
+        let tab = self.tab_mut(tab).unwrap();
+        if tab.panes().len() == 1 {
+            let id = tab.id;
+            self.close_tab(id, tx);
+            return;
+        }
+        tab.remove(pane);
+        self.panes.remove(&pane);
+        self.settle();
+    }
+
+    /// Asks before ending programs that are still running.
+    fn may_close(&self, panes: &[PaneId]) -> bool {
+        match self.running(panes) {
+            Some((names, is)) => {
+                let question = format!("Close while {names} {is} running?");
+                system::confirm(&question, &format!("Closing ends {names}."), "Close")
+            }
+            None => true,
+        }
+    }
+
+    /// The names of running programs, and the verb that fits them.
+    fn running(&self, panes: &[PaneId]) -> Option<(String, &'static str)> {
+        let shells = panes.iter().filter_map(|pane| self.panes[pane].shell.as_ref());
+        let names: BTreeSet<String> = shells.filter_map(|shell| shell.running_program()).collect();
+        let is = if names.len() == 1 { "is" } else { "are" };
+        let names: Vec<String> = names.into_iter().collect();
+        let (last, others) = names.split_last()?;
+        Some((if others.is_empty() { last.clone() } else { format!("{} and {last}", others.join(", ")) }, is))
+    }
+
+    pub fn confirm_closing_tab(&mut self, id: TabId, tx: &mut Tx) {
+        let panes = self.tab_mut(id).unwrap().panes();
+        if self.may_close(&panes) {
+            self.close_tab(id, tx);
+        }
+    }
+
+    // Changing what shows
+
+    pub fn select(&mut self, id: TabId) {
+        if let Some(key) = self.window_of_tab(id).map(|window| window.key.clone()) {
+            self.window_mut(&key).unwrap().selected = id;
+            self.settle();
+        }
+    }
+
+    pub fn focus_pane(&mut self, pane: PaneId) {
+        let Some(window) = self.window_of_pane(pane) else { return };
+        let tab = window.tabs.iter().find(|tab| tab.contains(pane)).unwrap().id;
+        self.tab_mut(tab).unwrap().focused = pane;
+        self.select(tab);
+    }
+
+    /// Moves a divider to a point in the window, or back to the middle.
+    pub fn move_divider(&mut self, tab: TabId, path: &[bool], to: Option<(f32, f32)>) {
+        let Some(area) = self.window_of_tab(tab).map(|window| window.area) else { return };
+        self.tab_mut(tab).unwrap().move_divider(path, to, area);
+        self.settle();
+    }
+
+    /// Fits every shell to its place, starts new ones, and tells them which one has the keyboard. Called after
+    /// every change of tabs, splits, sizes and focus.
+    pub fn settle(&mut self) {
+        for window in std::iter::once(&mut self.overlay).chain(&mut self.windows) {
+            for tab in &window.tabs {
+                let is_selected = tab.id == window.selected;
+                for (id, rect) in tab.layout(window.area).0 {
+                    let pane = self.panes.get_mut(&id).unwrap();
+                    pane.set_focus(window.is_focused && is_selected && tab.focused == id);
+                    pane.resize((rect.width, rect.height));
+                    pane.start();
+                }
+            }
+        }
+        self.update_shown();
+        if self.windows.iter().any(|window| window.new_title(&self.panes).is_some()) {
+            self.app.wake();
+        }
+    }
+
+    fn update_titles(&mut self, tx: &mut Tx) {
+        for window in &mut self.windows {
+            if let Some(title) = window.new_title(&self.panes).map(str::to_string) {
+                window.title.clone_from(&title);
+                tx.in_window(&window.key, move |tx| tx.set_title(title));
+            }
+        }
+    }
+
+    /// Draws what the terminals in view wrote. Returns whether anything changed.
+    fn update_shown(&mut self) -> bool {
+        let mut changed = false;
+        for id in self.shown_panes() {
+            changed |= self.panes.get_mut(&id).unwrap().update();
+        }
+        changed
+    }
+
+    fn shown_panes(&self) -> Vec<PaneId> {
+        let windows = self.all_windows().filter(|window| self.is_shown(window));
+        windows.filter_map(Window::selected_tab).flat_map(Tab::panes).collect()
+    }
+
+    // Events
+
+    fn poll(&mut self, _seconds: f64, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        let ended: Vec<PaneId> = self.panes.iter().filter(|(_, pane)| pane.has_ended()).map(|(id, _)| *id).collect();
+        for pane in ended {
+            self.close_pane(pane, tx);
+            changed = true;
+        }
+        let mut has_news = false;
+        for pane in self.panes.values_mut() {
+            has_news |= pane.take_news(tx);
+        }
+        if has_news {
+            changed |= self.refresh_sessions();
+        }
+        if self.update_shown() {
+            changed = true;
+            self.refresh_after(REFRESH);
+        } else if has_news {
+            self.refresh_after(REFRESH);
+        }
+        if self.panes.values().any(Pane::has_changed) {
+            self.refresh_after(HIDDEN_REFRESH);
+        }
+        self.update_titles(tx);
+        if let Some(at) = self.refresh_at {
+            let left = at.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                self.refresh_at = None;
+                for pane in self.panes.values_mut() {
+                    pane.skip_changes();
+                }
+                changed |= self.refresh_sessions();
+            } else {
+                tx.wake_after(left);
+            }
+        }
+        changed
+    }
+
+    fn refresh_after(&mut self, wait: Duration) {
+        let at = Instant::now() + wait;
+        self.refresh_at = Some(self.refresh_at.map_or(at, |old| old.min(at)));
+    }
+
+    /// Looks up what every shell is doing. Returns whether that changed.
+    pub fn refresh_sessions(&mut self) -> bool {
+        let mut changed = false;
+        for pane in self.panes.values_mut() {
+            changed |= pane.refresh_session(|target| target.host.clone());
+        }
+        if changed {
+            self.settle();
+        }
+        changed
+    }
+
+    fn key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        let key = tx.window_key().unwrap().to_string();
+        if let Some(command) = commands::find(event, tx.key_base()) {
+            self.run(command, &key, tx);
+            return true;
+        }
+        self.focused_pane(&key).is_some_and(|pane| pane.key(event, tx))
+    }
+
+    fn key_up(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        let key = tx.window_key().unwrap().to_string();
+        if let Some(pane) = self.focused_pane(&key) {
+            pane.key_up(event, tx);
+        }
+        false
+    }
+
+    fn ime(&mut self, event: &Ime, tx: &mut Tx) -> bool {
+        let key = tx.window_key().unwrap().to_string();
+        self.focused_pane(&key).is_some_and(|pane| pane.ime(event))
+    }
+
+    fn focus(&mut self, is_focused: bool, tx: &mut Tx) {
+        let key = tx.window_key().unwrap().to_string();
+        // A window that just closed still loses its focus.
+        let Some(window) = self.window_mut(&key) else { return };
+        window.is_focused = is_focused;
+        if is_focused {
+            self.set_up_native_windows();
+        }
+        self.settle();
+    }
+
+    fn set_up_native_windows(&self) {
+        let overlay = self.overlay_handle.lock().unwrap();
+        for handle in self.windows.iter().filter_map(|window| window.handle.as_ref()) {
+            system::set_up_window(handle, Some(self.style.cell), self.option_is_alt);
+        }
+        if let Some(handle) = &*overlay {
+            system::set_up_window(handle, None, self.option_is_alt);
+        }
+    }
+
+    pub fn run_from_menu(&mut self, command: Command, tx: &mut Tx) {
+        match self.focused_window().map(|window| window.key.clone()) {
+            Some(key) => self.run(command, &key, tx),
+            None if command == Command::NewWindow || command == Command::NewTab => self.new_window(),
+            None => system::beep(),
+        }
+    }
+
+    pub fn run(&mut self, command: Command, key: &str, tx: &mut Tx) {
+        let is_overlay = key == OVERLAY;
+        let Some(window) = self.window(key) else { return };
+        let Some(tab) = window.selected_tab() else { return };
+        let (pane, area, index, count) = (tab.focused, window.area, window.selected_index(), window.tabs.len());
+        match command {
+            Command::NewWindow => self.new_window(),
+            Command::NewTab => self.new_tab(key),
+            Command::Split(_) | Command::Focus(_) if is_overlay => {}
+            Command::Split(side) => self.split(key, side),
+            Command::Focus(direction) => match tab.neighbor(direction, area) {
+                Some(pane) => self.focus_pane(pane),
+                None => system::beep(),
+            },
+            Command::Close => {
+                if self.may_close(&[pane]) {
+                    self.close_pane(pane, tx);
+                }
+            }
+            Command::Copy => self.panes[&pane].copy(tx),
+            Command::Paste => tx.read_clipboard(move |term: &mut Term, content, _| {
+                if let Some(pane) = term.panes.get_mut(&pane) {
+                    pane.paste(content.text());
+                }
+            }),
+            Command::SelectAll => self.panes.get_mut(&pane).unwrap().select_all(),
+            Command::Clear => self.panes.get_mut(&pane).unwrap().clear(),
+            Command::Minimize if is_overlay => {}
+            Command::Minimize => tx.in_window(key, |tx| tx.minimize()),
+            Command::PreviousTab => self.select(window.tabs[(index + count - 1) % count].id),
+            Command::NextTab => self.select(window.tabs[(index + 1) % count].id),
+            Command::Tab(number) => {
+                if let Some(tab) = window.tabs.get(number) {
+                    self.select(tab.id);
+                }
+            }
+            Command::Quit => tx.request_quit(),
+        }
+    }
+
+    fn close_request(&mut self, tx: &mut Tx) -> CloseResponse {
+        let key = tx.window_key().unwrap().to_string();
+        let Some(window) = self.window(&key) else { return CloseResponse::Close };
+        let panes: Vec<PaneId> = window.tabs.iter().flat_map(Tab::panes).collect();
+        if self.may_close(&panes) { CloseResponse::Close } else { CloseResponse::Defer }
+    }
+
+    fn window_closed(&mut self, tx: &mut Tx) {
+        let key = tx.window_key().unwrap().to_string();
+        if let Some(index) = self.windows.iter().position(|window| window.key == key) {
+            for tab in self.windows.remove(index).tabs {
+                self.end(&tab);
+            }
+        }
+    }
+
+    fn quit_request(&mut self, _: &mut Tx) -> QuitResponse {
+        let panes: Vec<PaneId> = self.panes.keys().copied().collect();
+        let Some((names, is)) = self.running(&panes) else { return QuitResponse::Quit };
+        let question = format!("Quit Term while {names} {is} running?");
+        if system::confirm(&question, &format!("Quitting ends {names} and closes every shell."), "Quit") {
+            QuitResponse::Quit
+        } else {
+            QuitResponse::Defer
+        }
+    }
+
+    // Drops
+
+    /// Takes what is dragged out of its window, as a tab.
+    fn take(&mut self, dragged: Dragged, tx: &mut Tx) -> Option<Tab> {
+        let tab = self.tab_mut(dragged.tab)?;
+        match dragged.pane {
+            Some(pane) if tab.contains(pane) && tab.panes().len() > 1 => {
+                tab.remove(pane);
+                Some(Tab::new(self.id(), pane))
+            }
+            _ => self.take_tab(dragged.tab, tx),
+        }
+    }
+
+    /// Whether the drag takes everything in its tab.
+    fn moves_whole_tab(&mut self, dragged: Dragged) -> bool {
+        dragged.pane.is_none() || self.tab_mut(dragged.tab).is_some_and(|tab| tab.panes().len() == 1)
+    }
+
+    pub fn can_drop_on_pane(&mut self, dragged: Dragged, pane: PaneId, side: Direction) -> bool {
+        let moves_whole_tab = self.moves_whole_tab(dragged);
+        let Some(window) = self.window_of_pane(pane) else { return false };
+        let tab = window.tabs.iter().find(|tab| tab.contains(pane)).unwrap();
+        let is_onto_itself = dragged.pane == Some(pane) || (moves_whole_tab && tab.id == dragged.tab);
+        !is_onto_itself && tab.can_split(pane, side, window.area)
+    }
+
+    /// Moves what is dragged. Returns false when it stays where it was.
+    pub fn drop_on(&mut self, dragged: Dragged, spot: Spot, key: &str, tx: &mut Tx) -> bool {
+        match spot {
+            Spot::Pane(pane, side) => {
+                if !self.can_drop_on_pane(dragged, pane, side) {
+                    return false;
+                }
+                let Some(tab) = self.take(dragged, tx) else { return false };
+                let target = self.window_of_pane(pane).unwrap();
+                let target = target.tabs.iter().find(|tab| tab.contains(pane)).unwrap().id;
+                self.tab_mut(target).unwrap().insert(tab, pane, side);
+                self.window_mut(key).unwrap().selected = target;
+            }
+            Spot::Bar(index) => {
+                let old = self.window(key).unwrap().tabs.iter().position(|tab| tab.id == dragged.tab);
+                if self.moves_whole_tab(dragged) && let Some(old) = old {
+                    self.window_mut(key).unwrap().move_tab(old, index);
+                } else {
+                    let Some(tab) = self.take(dragged, tx) else { return false };
+                    self.window_mut(key).unwrap().insert(tab, index);
+                }
+            }
+        }
+        self.stepped_aside = None;
+        tx.focus_window(key);
+        self.settle();
+        true
+    }
+
+    /// Opens a new window under the pointer, or moves the old one when the drag took everything in it. The point is
+    /// in pixels of the whole desktop.
+    pub fn drop_outside(&mut self, dragged: Dragged, (x, y): (i32, i32), tx: &mut Tx) {
+        let moves_whole_tab = self.moves_whole_tab(dragged);
+        let Some(source) = self.window_of_tab(dragged.tab) else { return };
+        let handle = source.handle.clone().unwrap();
+        let place = handle.placement();
+        let scale = place.map_or(1.0, |place| place.scale);
+        let position = (f64::from(x) - 100.0 * scale, f64::from(y) - 14.0 * scale);
+        if moves_whole_tab && source.tabs.len() == 1 {
+            handle.set_position((position.0 as i32, position.1 as i32));
+            return;
+        }
+        let size = source.size;
+        self.stepped_aside = None;
+        if let Some(tab) = self.take(dragged, tx) {
+            self.open_window(tab, Some((position.0 / scale, position.1 / scale)), Some(size));
+        }
+    }
+
+    /// While the selected tab is dragged over its own window, the tab before it shows, so there is a place to drop it.
+    pub fn step_aside(&mut self, dragged: Dragged, key: &str) {
+        if self.stepped_aside.is_some() || !self.moves_whole_tab(dragged) {
+            return;
+        }
+        let window = self.window_mut(key).unwrap();
+        if window.selected != dragged.tab || window.tabs.len() < 2 {
+            return;
+        }
+        let index = window.selected_index();
+        window.selected = window.tabs[if index == 0 { 1 } else { index - 1 }].id;
+        self.stepped_aside = Some(dragged.tab);
+        self.settle();
+    }
+
+    /// Ends a drag. A tab that stepped aside and did not move shows again.
+    pub fn end_drag(&mut self) {
+        for window in &mut self.windows {
+            window.drop = None;
+        }
+        if let Some(tab) = self.stepped_aside.take() {
+            self.select(tab);
+        }
+    }
+}
+
+fn window_spec(key: &str, size: (f32, f32)) -> SharedWindowSpec<Term> {
+    SharedWindowSpec::new(key, "Term", size, window::view)
+        .min_size(window::SMALLEST)
+        .titlebar(Titlebar::new(window::TITLE_BAR))
+        .keep_app_alive()
+        .on_key(Term::key)
+        .on_key_up_capture(Term::key_up)
+        .on_ime(Term::ime)
+        .on_focus(Term::focus)
+        .on_mods(|term, held, _| {
+            for pane in term.panes.values_mut() {
+                pane.find_link(held);
+            }
+        })
+        .on_close_request(Term::close_request)
+        .on_close(Term::window_closed)
+}
+
+pub fn app() -> App<Term> {
+    let app = App::new(AppSpec::<Term> {
+        poll: Some(Term::poll),
+        on_key: Some(Term::key),
+        min_size: Some((0.0, 0.0)),
+        #[cfg(debug_assertions)]
+        scenes: &[("sample", crate::sample)],
+        ..AppSpec::new("Term Rune", overlay::SIZE, || unreachable!(), overlay::view)
+    })
+    // Unlike `windowless`, this waits until the system has told how the app was started.
+    .windowless_if(|_| true);
+    let handle = app.handle();
+    let overlay_handle = Arc::new(Mutex::new(None));
+    let slot = overlay_handle.clone();
+    let app = app
+        .init(move || Term::new(handle, overlay_handle))
+        .on_window(move |handle| *slot.lock().unwrap() = Some(handle.clone()))
+        .global_shortcut(overlay::SHORTCUT, Term::toggle_overlay)
+        .on_focus(Term::focus)
+        .on_key_up_capture(Term::key_up)
+        .on_ime(Term::ime)
+        .on_modifiers(|term, held, _| {
+            for pane in term.panes.values_mut() {
+                pane.find_link(held);
+            }
+        })
+        .on_input_source_change(|term, source, _| {
+            term.option_is_alt = pane::option_is_alt(&source);
+            for pane in term.panes.values_mut() {
+                pane.option_is_alt = term.option_is_alt;
+            }
+            term.set_up_native_windows();
+        })
+        .on_reopen(|term, _, _| {
+            if term.windows.is_empty() {
+                term.new_window();
+            }
+            // With a window open, Rune brings back one that is hidden or minimized.
+            term.windows.is_empty()
+        })
+        .on_quit_request(Term::quit_request);
+    if cfg!(target_os = "macos") { commands::menu_items().into_iter().fold(app, App::menu_item) } else { app }
+}

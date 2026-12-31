@@ -18,7 +18,10 @@ open "build/Term Rune.app"
 - Dragging selects text and copies it. A double click picks a word and a triple click a line. Option selects a rectangle, and Shift selects when a program has the mouse.
 - Cmd+C, Cmd+V and Cmd+A copy, paste and select all. Pasting text that could run a command asks first. Cmd+Shift+K clears the screen.
 - Cmd+click opens web and mail links.
-- Closing the regular window ends its shell and leaves the app running. Click the Dock icon to open it again.
+- Cmd+T opens a tab and Cmd+N a window. Cmd+D splits to the right and Cmd+Shift+D below. Cmd+W closes the terminal that has the keyboard.
+- Cmd+Shift+[ and ] and Cmd+1 to 9 switch tabs. Cmd+Option and an arrow key moves between splits.
+- Drag a tab along the row, onto a terminal, or out of the window. Drag the grip at the top of a terminal to move only that one.
+- Closing the last window leaves the app running. Click the Dock icon to open one again.
 - Cmd+Q quits.
 
 ## Tests
@@ -38,12 +41,13 @@ cargo test --release speed -- --ignored --nocapture
 Draw a sample screen to a file:
 
 ```bash
-cargo run -- --window window --snap ../build/window.png --scene sample --scale 2
+cargo run -- --scene sample --list-windows
+cargo run -- --window window-12 --snap ../build/window.png --scene sample --scale 2
 ```
 
 ## Left out
 
-Tabs, splits, a second regular window, settings, and the notch shape. With a US keyboard, Option+E, I, N, U and ` start an accent, where the Swift app sends them as Alt. The regular window resizes freely instead of one character at a time.
+Settings, the sidebar, the jump box, alerts, tabs in the overlay, its notch shape and the option to make room for it.
 
 ## Parts
 

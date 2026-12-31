@@ -375,6 +375,10 @@ impl Shell {
         self.shared.changed.swap(false, Ordering::AcqRel)
     }
 
+    pub fn has_changed(&self) -> bool {
+        self.shared.changed.load(Ordering::Acquire)
+    }
+
     pub fn resize(&mut self, columns: u16, rows: u16) {
         if (columns, usize::from(rows)) == (self.columns, self.rows.len()) {
             return;

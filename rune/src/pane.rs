@@ -1,4 +1,3 @@
-use std::sync::Arc;
 use std::time::Duration;
 
 use libghostty_vt::key::Action;
@@ -6,15 +5,19 @@ use libghostty_vt::mouse;
 use libghostty_vt::terminal::CursorStyle;
 use portable_pty::CommandBuilder;
 use rune::{
-    AppHandle, Color, Cursor, Drag, El, Family, Ime, InputSource, KeyEvent, Mods, Phase, PointerButton, PointerEvent,
-    TextStyle, Tx, Waker, WheelEvent, el, grid, text,
+    Color, Cursor, Drag, El, Family, Ime, InputSource, KeyEvent, Mods, Phase, PointerButton, PointerEvent, TextStyle,
+    Tx, Waker, WheelEvent, el, grid, text,
 };
 
 use crate::keys::{self, Stroke};
-use crate::shell::{self, Shell, Style};
+use crate::app::Term;
+use crate::session::{Facts, Session};
+use crate::shell::{self, ProgramStatus, Shell, Style};
+use crate::ssh::Target;
+use crate::system;
+use crate::tabs::PaneId;
 use crate::theme::{Colors, Look};
 use crate::url::{self, Url};
-use crate::system;
 
 /// The space around the text.
 pub const PADDING: (f32, f32) = (10.0, 6.0);
@@ -44,11 +47,11 @@ pub struct Pane {
     reported: Option<mouse::Button>,
     /// What an input method is composing.
     composing: String,
-    pub title: String,
-}
-
-pub trait HasPane: 'static {
-    fn pane(&mut self) -> &mut Pane;
+    title: Option<String>,
+    status: Option<ProgramStatus>,
+    pub session: Session,
+    /// The rows are older than the screen, because the pane was hidden.
+    is_stale: bool,
 }
 
 /// The font, its size and the colors as a terminal draws them.
@@ -67,24 +70,25 @@ pub fn style(look: &Look, colors: &Colors) -> Style {
 }
 
 impl Pane {
-    pub fn new<S: 'static>(window: AppHandle<S>, style: Style, size: (f32, f32)) -> Pane {
-        let mut pane = Pane {
-            wake: Arc::new(move || window.wake()),
+    pub fn new(wake: Waker, style: Style, option_is_alt: bool) -> Pane {
+        Pane {
+            wake,
             shell: None,
             style,
             size: (0, 0),
             scrolled: 0.0,
             is_focused: false,
-            option_is_alt: false,
+            option_is_alt,
             pointer: None,
             link: None,
             is_selecting: false,
             reported: None,
             composing: String::new(),
-            title: String::new(),
-        };
-        pane.resize(size);
-        pane
+            title: None,
+            status: None,
+            session: Session::starting(),
+            is_stale: false,
+        }
     }
 
     /// Columns and rows.
@@ -97,7 +101,11 @@ impl Pane {
     pub fn resize(&mut self, (width, height): (f32, f32)) {
         let columns = (width - PADDING.0 * 2.0) / self.style.cell.0;
         let rows = (height - PADDING.1 * 2.0) / self.style.cell.1;
-        self.size = (columns.max(2.0) as u16, rows.max(1.0) as u16);
+        let size = (columns.max(2.0) as u16, rows.max(1.0) as u16);
+        if size == self.size {
+            return;
+        }
+        self.size = size;
         if let Some(shell) = &mut self.shell {
             shell.resize(self.size.0, self.size.1);
             shell.update_rows();
@@ -108,6 +116,11 @@ impl Pane {
         if self.shell.is_some() {
             return;
         }
+        #[cfg(test)]
+        if let Some(shell) = crate::tests::fake_shell(self.size, self.style) {
+            self.shell = Some(shell);
+            return;
+        }
         let mut command = CommandBuilder::new_default_prog();
         command.cwd(std::env::home_dir().unwrap());
         command.env("TERM", "xterm-256color");
@@ -116,10 +129,14 @@ impl Pane {
         self.shell = Some(Shell::start(self.size.0, self.size.1, self.style, command, self.wake.clone()));
     }
 
+    pub fn has_changed(&self) -> bool {
+        self.shell.as_ref().is_some_and(Shell::has_changed)
+    }
+
     /// Draws what the shell wrote. Returns whether anything changed.
     pub fn update(&mut self) -> bool {
         let Some(shell) = &mut self.shell else { return false };
-        let changed = shell.take_changed();
+        let changed = shell.take_changed() | std::mem::take(&mut self.is_stale);
         if changed {
             shell.update_rows();
             self.link = None;
@@ -127,7 +144,14 @@ impl Pane {
         changed
     }
 
-    /// Does what programs asked for since the last call. Returns whether anything changed.
+    /// Lets a hidden shell wake the app again, without drawing what it wrote.
+    pub fn skip_changes(&mut self) {
+        if let Some(shell) = &self.shell {
+            self.is_stale |= shell.take_changed();
+        }
+    }
+
+    /// Does what programs asked for since the last call. Returns whether the session may have changed.
     pub fn take_news(&mut self, tx: &mut Tx) -> bool {
         let Some(shell) = &self.shell else { return false };
         let news = shell.take_news();
@@ -137,11 +161,43 @@ impl Pane {
         if let Some(text) = news.copied {
             tx.copy(text);
         }
-        let changed = news.title.is_some();
+        let changed = news.title.is_some() || news.status.is_some();
         if let Some(title) = news.title {
-            self.title = title;
+            self.title = Some(title);
+        }
+        if let Some(status) = news.status {
+            self.status = status;
         }
         changed
+    }
+
+    /// Looks up what the shell is doing. Returns whether that changed.
+    pub fn refresh_session(&mut self, machine_name: impl Fn(&Target) -> String) -> bool {
+        let Some(shell) = &self.shell else { return false };
+        let program = shell.running_program();
+        // A program that was killed never took its status back.
+        if program.is_none() {
+            self.status = None;
+        }
+        let facts = Facts {
+            title: self.title.as_deref().unwrap_or_default(),
+            program,
+            folder: shell.folder(),
+            status: self.status.clone(),
+            target: shell.running_command().and_then(|command| Target::from_command(&command)),
+        };
+        let session = Session::new(facts, &self.session, machine_name);
+        let changed = session != self.session;
+        self.session = session;
+        changed
+    }
+
+    pub fn title(&self) -> &str {
+        match &self.title {
+            Some(title) if !title.is_empty() => title,
+            _ if self.session.name.is_empty() => "Term",
+            _ => &self.session.name,
+        }
     }
 
     pub fn has_ended(&self) -> bool {
@@ -149,6 +205,9 @@ impl Pane {
     }
 
     pub fn set_focus(&mut self, is_focused: bool) {
+        if is_focused == self.is_focused {
+            return;
+        }
         self.is_focused = is_focused;
         if !is_focused {
             self.composing.clear();
@@ -162,31 +221,32 @@ impl Pane {
 
     pub fn key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         let Some(shell) = &mut self.shell else { return false };
-        match keys::shortcut(event) {
-            Some(('c', false)) => {
-                match shell.selected_text() {
-                    Some(text) => tx.copy(text),
-                    None => system::beep(),
-                }
-                return true;
-            }
-            Some(('a', false)) => {
-                shell.select_all();
-                shell.update_rows();
-                return true;
-            }
-            Some(('k', true)) => {
-                shell.clear();
-                shell.update_rows();
-                return true;
-            }
-            _ => {}
-        }
         let action = if tx.key_repeat() { Action::Repeat } else { Action::Press };
         let stroke = Stroke { action, base: tx.key_base(), option_is_alt: self.option_is_alt };
         let handled = keys::send(shell, event, stroke);
         shell.update_rows();
         handled
+    }
+
+    pub fn copy(&self, tx: &mut Tx) {
+        match self.shell.as_ref().and_then(Shell::selected_text) {
+            Some(text) => tx.copy(text),
+            None => system::beep(),
+        }
+    }
+
+    pub fn select_all(&mut self) {
+        if let Some(shell) = &mut self.shell {
+            shell.select_all();
+            shell.update_rows();
+        }
+    }
+
+    pub fn clear(&mut self) {
+        if let Some(shell) = &mut self.shell {
+            shell.clear();
+            shell.update_rows();
+        }
     }
 
     pub fn key_up(&mut self, event: &KeyEvent, tx: &mut Tx) {
@@ -410,23 +470,28 @@ pub fn option_is_alt(source: &InputSource) -> bool {
     ["com.apple.keylayout.US", "com.apple.keylayout.USInternational-PC"].map(Some).contains(&id)
 }
 
-pub fn key<S: HasPane>(state: &mut S, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if keys::shortcut(event) == Some(('v', false)) {
-        tx.read_clipboard(|state: &mut S, content, _| state.pane().paste(content.text()));
-        return true;
-    }
-    state.pane().key(event, tx)
-}
-
-/// Makes a view send its mouse input to the pane.
-pub fn mouse_input<S: HasPane>(view: El) -> El {
+/// Makes a view send its mouse input to a pane.
+pub fn mouse_input(view: El, id: PaneId) -> El {
     view.pointer_buttons([PointerButton::Secondary, PointerButton::Middle])
-        .on_drag(|state: &mut S, drag: &mut Drag, tx| state.pane().drag(drag, tx))
-        .on_pointer_move_local(|state: &mut S, event, tx| state.pane().pointer_moved(event, tx))
-        .on_hover_change(|state: &mut S, is_over, _| {
-            if !is_over {
-                state.pane().pointer_left();
+        .on_drag(move |term: &mut Term, drag: &mut Drag, tx| {
+            if drag.phase == Phase::Down {
+                term.focus_pane(id);
+            }
+            if let Some(pane) = term.panes.get_mut(&id) {
+                pane.drag(drag, tx);
             }
         })
-        .on_wheel(|state: &mut S, event, _| state.pane().wheel(event))
+        .on_pointer_move_local(move |term: &mut Term, event, tx| {
+            if let Some(pane) = term.panes.get_mut(&id) {
+                pane.pointer_moved(event, tx);
+            }
+        })
+        .on_hover_change(move |term: &mut Term, is_over, _| {
+            if let Some(pane) = term.panes.get_mut(&id)
+                && !is_over
+            {
+                pane.pointer_left();
+            }
+        })
+        .on_wheel(move |term: &mut Term, event, _| term.panes.get_mut(&id).is_some_and(|pane| pane.wheel(event)))
 }

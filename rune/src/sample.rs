@@ -1,0 +1,47 @@
+//! Screens for `--snap`, which draws to a file without opening a window.
+
+use crate::app::Term;
+use crate::pane::Pane;
+use crate::shell::Shell;
+use crate::tabs::Direction;
+
+/// The overlay, and a window with three tabs and a split.
+pub fn sample(term: &mut Term) {
+    let tab = term.make_tab();
+    term.overlay.insert(tab, 0);
+    term.is_overlay_open = true;
+    term.overlay.is_focused = true;
+
+    let mut first = term.make_tab();
+    let (split, pane) = (term.make_tab(), first.focused);
+    first.insert(split, pane, Direction::Right);
+    let selected = first.id;
+    let (second, third) = (term.make_tab(), term.make_tab());
+    term.open_window(first, None, None);
+    let window = &mut term.windows[0];
+    window.insert(second, 1);
+    window.insert(third, 2);
+    window.selected = selected;
+    window.is_focused = true;
+    window.bar_width = 700.0;
+    for (pane, name) in term.panes.values_mut().zip(["term", "term", "~", "api", "a folder with quite a long name"]) {
+        pane.session.name = name.to_string();
+        fill(pane);
+    }
+}
+
+fn fill(pane: &mut Pane) {
+    let (input, _) = std::sync::mpsc::channel();
+    let mut shell = Shell::screen(97, 26, pane.style, input);
+    shell.write_to_screen(
+        "\x1b[1;32mmatt@mac\x1b[0m \x1b[34m~/dev/term\x1b[0m $ ls\r\n\
+         \x1b[1;34mSources\x1b[0m  Package.swift  \x1b[3mREADME.md\x1b[0m  \x1b[4mlink\x1b[0m\r\n\
+         \x1b[41m red \x1b[42m green \x1b[44m blue \x1b[0m \x1b[7m inverse \x1b[0m \x1b[2mfaint\x1b[0m\r\n\
+         \x1b[38;2;255;136;0mtrue color\x1b[0m  \x1b[38;5;201m256 color\x1b[0m\r\n\
+         ┌──────┬──────┐\r\n│ 日本 │ café │\r\n└──────┴──────┘\r\n\
+         0123456789012345678901234567890123456789\r\n$ "
+            .as_bytes(),
+    );
+    shell.update_rows();
+    pane.shell = Some(shell);
+}

@@ -13,18 +13,6 @@ pub struct Stroke {
     pub option_is_alt: bool,
 }
 
-/// The letter of an app shortcut, and whether its second form is meant: Cmd and Cmd+Shift on macOS,
-/// Ctrl+Shift and Ctrl+Shift+Alt elsewhere, where Ctrl with a letter belongs to the shell.
-pub fn shortcut(event: &KeyEvent) -> Option<(char, bool)> {
-    let rune::Key::Command(letter) = event.key else { return None };
-    let letter = letter.to_ascii_lowercase();
-    if cfg!(target_os = "macos") {
-        (event.mods.logo && !event.mods.ctrl && !event.mods.alt).then_some((letter, event.mods.shift))
-    } else {
-        (event.mods.ctrl && event.mods.shift).then_some((letter, event.mods.alt))
-    }
-}
-
 pub fn mods(held: rune::Mods) -> Mods {
     let mut mods = Mods::empty();
     mods.set(Mods::SHIFT, held.shift);

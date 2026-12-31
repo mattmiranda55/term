@@ -1381,6 +1381,7 @@ dependencies = [
  "libghostty-vt",
  "portable-pty",
  "rune",
+ "rune-window",
 ]
 
 [[package]]

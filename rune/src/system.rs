@@ -13,6 +13,22 @@ pub fn confirm(question: &str, detail: &str, action: &str) -> bool {
     }
 }
 
+/// Settings of a native window that Rune does not offer. `step` is how much a dragged edge moves at once.
+pub fn set_up_window(handle: &rune::WindowHandle, step: Option<(f32, f32)>, option_is_alt: bool) {
+    // A window that is not open yet is set up when it gets the keyboard.
+    let Ok(window) = handle.window() else { return };
+    if let Some((width, height)) = step {
+        window.set_resize_increments(Some(rune_window::dpi::LogicalSize::new(width, height)));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use rune_window::platform::macos::{OptionAsAlt, WindowExtMacOS};
+        window.set_option_as_alt(if option_is_alt { OptionAsAlt::Both } else { OptionAsAlt::None });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = option_is_alt;
+}
+
 pub fn beep() {
     if rune::is_headless() {
         return;

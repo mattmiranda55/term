@@ -5,16 +5,23 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use portable_pty::CommandBuilder;
-use rune::{Env, Key, KeyEvent, Mods};
+use rune::{Key, KeyEvent, Mods};
 
 use libghostty_vt::key::Action;
 
 use crate::keys::{self, Stroke};
 use crate::shell::{MOST_WAITING, Shell, Style};
 use crate::theme::Look;
-use crate::{overlay, pane, window};
+use crate::pane;
 
+mod desk;
 mod input;
+mod sessions;
+mod tabs;
+mod windows;
+
+pub use desk::fake_shell;
+use desk::Desk;
 
 fn style() -> Style {
     let look = Look::default();
@@ -209,47 +216,30 @@ fn a_busy_shell_wakes_the_app_once_until_it_looks() {
 }
 
 #[test]
-fn typing_reaches_the_shell_in_both_windows() {
-    let env = || Env { system_dark: true, scale: 2.0 };
-    let screen = |pane: &mut crate::pane::Pane, input| {
-        let (columns, rows) = pane.size();
-        pane.shell = Some(Shell::screen(columns, rows, pane.style, input));
-    };
-    let letter = KeyEvent { key: Key::Text("l".into()), mods: Mods::default() };
-    let enter = KeyEvent { key: Key::Enter, mods: Mods::default() };
-
-    let (input, sent) = channel();
-    let mut runtime = overlay::app().headless_runtime(overlay::SIZE, env());
-    runtime.update(move |overlay, _| screen(&mut overlay.pane, input));
-    runtime.frame(0.0);
-    assert!(runtime.find("screen").is_some());
-    runtime.key(letter.clone());
-    runtime.key(enter.clone());
-    runtime.frame(1.0 / 60.0);
-    assert_eq!(sent.try_iter().flatten().collect::<Vec<_>>(), b"l\r");
-
-    let (input, sent) = channel();
-    let mut runtime = window::app().headless_runtime(window::SIZE, env());
-    runtime.update(move |window, _| screen(&mut window.pane, input));
-    runtime.frame(0.0);
-    runtime.key(letter);
-    runtime.key(enter);
-    runtime.frame(1.0 / 60.0);
-    assert_eq!(sent.try_iter().flatten().collect::<Vec<_>>(), b"l\r");
+fn the_overlay_types_into_its_own_shell() {
+    let mut desk = Desk::new();
+    desk.runtime.update(|term, tx| term.toggle_overlay(tx));
+    desk.draw();
+    desk.runtime.window_focus(true);
+    desk.runtime.key(KeyEvent { key: Key::Text("l".into()), mods: Mods::default() });
+    desk.runtime.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    desk.draw();
+    assert!(desk.runtime.find("screen").is_some());
+    assert_eq!([desk.typed(0), desk.typed(1)], ["", "l\r"]);
 }
 
 #[test]
 fn the_window_starts_a_shell_that_fits_and_follows_its_size() {
-    let mut runtime = window::app().headless_runtime(window::SIZE, Env { system_dark: true, scale: 2.0 });
-    runtime.frame(0.0);
-    runtime.frame(1.0 / 60.0);
-    let shell = runtime.state.pane.shell.as_ref().unwrap();
-    assert_eq!((shell.columns, shell.rows.len()), (97, 27));
-    runtime.set_viewport((400.0, 300.0), 2.0);
-    runtime.frame(2.0 / 60.0);
-    runtime.frame(3.0 / 60.0);
-    let shell = runtime.state.pane.shell.as_ref().unwrap();
-    assert_eq!((shell.columns, shell.rows.len()), (47, 15));
+    let mut desk = Desk::with_real_shells();
+    let size = |desk: &Desk| {
+        let shell = desk.runtime.state.panes.values().next().unwrap().shell.as_ref().unwrap();
+        (shell.columns, shell.rows.len())
+    };
+    assert_eq!(size(&desk), (97, 26));
+    desk.with(|window| window.set_viewport((400.0, 300.0), 2.0));
+    desk.draw();
+    desk.draw();
+    assert_eq!(size(&desk), (47, 15));
 }
 
 const FLOOD: &str = r#"

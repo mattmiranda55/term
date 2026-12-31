@@ -1,0 +1,89 @@
+//! What the menus and the keyboard shortcuts do.
+
+use rune::{Key, KeyEvent, MenuItem, Tx};
+
+use crate::app::Term;
+use crate::tabs::Direction;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Command {
+    NewWindow,
+    NewTab,
+    Split(Direction),
+    Close,
+    Copy,
+    Paste,
+    SelectAll,
+    Clear,
+    Minimize,
+    PreviousTab,
+    NextTab,
+    Focus(Direction),
+    /// Counted from 0.
+    Tab(usize),
+    Quit,
+}
+
+/// The command for a shortcut. `base` is what the key types with nothing else held.
+///
+/// On macOS shortcuts use Cmd. Elsewhere they use Ctrl+Shift, because Ctrl with a letter belongs to the shell, and
+/// Alt takes the place that Shift and Option have on macOS.
+pub fn find(event: &KeyEvent, base: Option<char>) -> Option<Command> {
+    let mods = event.mods;
+    let is_mac = cfg!(target_os = "macos");
+    let (is_held, shift, option) =
+        if is_mac { (mods.logo && !mods.ctrl, mods.shift, mods.alt) } else { (mods.ctrl && mods.shift, mods.alt, mods.alt) };
+    if !is_held {
+        return None;
+    }
+    let letter = match &event.key {
+        Key::Left if option => return Some(Command::Focus(Direction::Left)),
+        Key::Right if option => return Some(Command::Focus(Direction::Right)),
+        Key::Up if option => return Some(Command::Focus(Direction::Up)),
+        Key::Down if option => return Some(Command::Focus(Direction::Down)),
+        _ if is_mac && option => return None,
+        Key::Command(letter) => letter.to_ascii_lowercase(),
+        _ => return None,
+    };
+    if let Some(number @ '1'..='9') = base.or(Some(letter)) {
+        return Some(Command::Tab(number as usize - '1' as usize));
+    }
+    Some(match (letter, shift) {
+        ('n', false) => Command::NewWindow,
+        ('t', false) => Command::NewTab,
+        ('d', false) => Command::Split(Direction::Right),
+        ('d', true) => Command::Split(Direction::Down),
+        ('w', false) => Command::Close,
+        ('c', false) => Command::Copy,
+        ('v', false) => Command::Paste,
+        ('a', false) => Command::SelectAll,
+        ('k', true) => Command::Clear,
+        ('m', false) if is_mac => Command::Minimize,
+        ('[' | '{', _) if shift || !is_mac => Command::PreviousTab,
+        (']' | '}', _) if shift || !is_mac => Command::NextTab,
+        ('q', false) if is_mac => Command::Quit,
+        _ => return None,
+    })
+}
+
+/// The commands that the macOS menu bar does not have on its own. Rune adds the standard Edit and Window items.
+pub fn menu_items() -> Vec<MenuItem<Term>> {
+    let item = |menu: &str, title: &str, keys: &str, command: Command| {
+        let item = MenuItem::with_action(title, move |term: &mut Term, tx: &mut Tx| term.run_from_menu(command, tx));
+        item.menu(menu).key_equivalent(keys.parse().unwrap()).keys_first()
+    };
+    vec![
+        item("Shell", "New Window", "cmd+n", Command::NewWindow),
+        item("Shell", "New Tab", "cmd+t", Command::NewTab),
+        MenuItem::separator().menu("Shell"),
+        item("Shell", "Split Right", "cmd+d", Command::Split(Direction::Right)),
+        item("Shell", "Split Down", "cmd+shift+d", Command::Split(Direction::Down)),
+        item("Edit", "Clear", "cmd+shift+k", Command::Clear),
+        item("Window", "Show Previous Tab", "cmd+shift+[", Command::PreviousTab),
+        item("Window", "Show Next Tab", "cmd+shift+]", Command::NextTab),
+        item("Window", "Focus Split Left", "cmd+option+left", Command::Focus(Direction::Left)),
+        item("Window", "Focus Split Right", "cmd+option+right", Command::Focus(Direction::Right)),
+        item("Window", "Focus Split Above", "cmd+option+up", Command::Focus(Direction::Up)),
+        item("Window", "Focus Split Below", "cmd+option+down", Command::Focus(Direction::Down)),
+    ]
+}

@@ -1,105 +1,84 @@
 //! Mouse, clipboard and input methods, through the app's own window.
 
-use std::sync::mpsc::{Receiver, channel};
+use rune::{ClipboardContent, Ime, Key, KeyEvent, Mods, PhysicalInput, PointerButton, WheelEvent};
 
-use rune::{ClipboardContent, Env, Ime, Key, KeyEvent, Mods, PhysicalInput, PointerButton, Runtime, WheelEvent};
-
-use crate::pane::PADDING;
+use super::desk::{COMMAND, Desk};
+use crate::pane::{PADDING, Pane};
 use crate::shell::{News, ProgramStatus, Shell, State};
 use crate::system::tests::{answer_with, asked};
-use crate::window::{self, Window};
+use crate::window;
 
 struct Screen {
-    runtime: Runtime<Window>,
-    sent: Receiver<Vec<u8>>,
-    seconds: f64,
+    desk: Desk,
 }
 
 impl Screen {
     fn showing(text: &str) -> Screen {
-        let (input, sent) = channel();
-        let mut runtime = window::app().headless_runtime(window::SIZE, Env { system_dark: true, scale: 2.0 });
-        let text = text.to_string();
-        runtime.update(move |window, _| {
-            let (columns, rows) = window.pane.size();
-            let mut shell = Shell::screen(columns, rows, window.pane.style, input);
-            shell.write_to_screen(text.as_bytes());
-            shell.update_rows();
-            window.pane.shell = Some(shell);
-        });
-        let mut screen = Screen { runtime, sent, seconds: 0.0 };
+        let mut screen = Screen { desk: Desk::new() };
+        screen.shell().write_to_screen(text.as_bytes());
+        screen.shell().update_rows();
         screen.draw();
         screen
     }
 
     fn draw(&mut self) {
-        self.runtime.frame(self.seconds);
-        self.seconds += 1.0 / 60.0;
+        self.desk.draw();
+    }
+
+    fn pane(&mut self) -> &mut Pane {
+        self.desk.runtime.state.panes.values_mut().next().unwrap()
     }
 
     /// The middle of a character, in the window.
-    fn at(&self, column: u16, row: u16) -> (f32, f32) {
-        let (width, height) = self.runtime.state.pane.style.cell;
+    fn at(&mut self, column: u16, row: u16) -> (f32, f32) {
+        let (width, height) = self.pane().style.cell;
         (PADDING.0 + (f32::from(column) + 0.5) * width, window::TITLE_BAR + PADDING.1 + (f32::from(row) + 0.5) * height)
     }
 
     fn drag(&mut self, from: (u16, u16), to: (u16, u16)) {
         let ((x, y), (to_x, to_y)) = (self.at(from.0, from.1), self.at(to.0, to.1));
-        self.runtime.pointer_down(x - 3.0, y);
+        self.desk.with(|window| window.pointer_down(x - 3.0, y));
         self.draw();
-        self.runtime.pointer_move(to_x + 3.0, to_y);
+        self.desk.with(|window| window.pointer_move(to_x + 3.0, to_y));
         self.draw();
-        self.runtime.pointer_up(to_x + 3.0, to_y);
+        self.desk.with(|window| window.pointer_up(to_x + 3.0, to_y));
         self.draw();
     }
 
     fn click(&mut self, column: u16, row: u16) {
         let (x, y) = self.at(column, row);
-        self.runtime.pointer_down(x, y);
-        self.runtime.pointer_up(x, y);
+        self.desk.with(|window| window.pointer_down(x, y));
+        self.desk.with(|window| window.pointer_up(x, y));
         self.draw();
     }
 
     fn hold(&mut self, mods: Mods) {
-        self.runtime.physical_input(PhysicalInput::Modifiers(mods));
+        self.desk.with(|window| window.physical_input(PhysicalInput::Modifiers(mods)));
     }
 
     fn command(&mut self, letter: char, shift: bool) {
-        let mut mods = Mods { cmd: true, shift, ..Mods::default() };
-        if cfg!(target_os = "macos") {
-            mods.logo = true;
-        } else {
-            (mods.ctrl, mods.shift, mods.alt) = (true, true, shift);
-        }
-        self.runtime.key(KeyEvent { key: Key::Command(letter), mods });
-        self.draw();
+        self.desk.command(letter, shift);
     }
 
     fn paste(&mut self, text: &str) {
         self.command('v', false);
-        let requests = self.runtime.take_clipboard_read_requests();
-        self.runtime.complete_clipboard_read(requests[0].id, ClipboardContent::new(text));
+        let id = self.desk.with(|window| window.take_clipboard_read_requests())[0].id;
+        self.desk.with(|window| window.complete_clipboard_read(id, ClipboardContent::new(text)));
         self.draw();
     }
 
     fn copied(&mut self) -> Option<String> {
-        self.runtime.take_copy_request().map(|copy| copy.content().text().to_string())
+        self.desk.with(|window| window.take_copy_request()).map(|copy| copy.content().text().to_string())
     }
 
     fn sent(&self) -> String {
-        String::from_utf8(self.sent.try_iter().flatten().collect()).unwrap()
+        self.desk.typed(0)
     }
 
     fn shell(&mut self) -> &mut Shell {
-        self.runtime.state.pane.shell.as_mut().unwrap()
+        self.pane().shell.as_mut().unwrap()
     }
 }
-
-const COMMAND: Mods = if cfg!(target_os = "macos") {
-    Mods { shift: false, cmd: true, alt: false, ctrl: false, logo: true }
-} else {
-    Mods { shift: false, cmd: true, alt: false, ctrl: true, logo: false }
-};
 
 #[test]
 fn dragging_selects_and_copies() {
@@ -144,7 +123,7 @@ fn a_wrapped_line_copies_as_one() {
 fn typing_removes_the_selection() {
     let mut screen = Screen::showing("hello");
     screen.command('a', false);
-    screen.runtime.key(KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+    screen.desk.with(|window| window.key(KeyEvent { key: Key::Text("x".into()), mods: Mods::default() }));
     screen.draw();
     assert_eq!(screen.shell().selected_text(), None);
     assert_eq!(screen.sent(), "x");
@@ -165,16 +144,16 @@ fn clearing_keeps_the_line_being_typed() {
 fn command_click_opens_links() {
     let mut screen = Screen::showing("see (https://example.com/a_(b)). \x1b]8;;file:///etc/passwd\x07secret\x1b]8;;\x07");
     screen.click(10, 0);
-    assert!(screen.runtime.take_url_requests().is_empty());
+    assert!(screen.desk.with(|window| window.take_url_requests()).is_empty());
     screen.hold(COMMAND);
     let (x, y) = screen.at(10, 0);
-    screen.runtime.pointer_move(x, y);
+    screen.desk.with(|window| window.pointer_move(x, y));
     screen.draw();
     screen.click(10, 0);
-    let opened: Vec<String> = screen.runtime.take_url_requests().iter().map(|url| url.to_string()).collect();
+    let opened: Vec<String> = screen.desk.with(|window| window.take_url_requests()).iter().map(|url| url.to_string()).collect();
     assert_eq!(opened, ["https://example.com/a_(b)"]);
     screen.click(35, 0);
-    assert!(screen.runtime.take_url_requests().is_empty());
+    assert!(screen.desk.with(|window| window.take_url_requests()).is_empty());
 }
 
 #[test]
@@ -196,11 +175,11 @@ fn programs_get_the_mouse_when_they_ask() {
     assert_eq!(screen.sent(), "\x1b[<0;2;1M\x1b[<32;4;2M\x1b[<0;4;2m");
     assert_eq!(screen.copied(), None);
     let (x, y) = screen.at(4, 2);
-    screen.runtime.button_down(x, y, PointerButton::Middle);
-    screen.runtime.button_up(x, y, PointerButton::Middle);
+    screen.desk.with(|window| window.button_down(x, y, PointerButton::Middle));
+    screen.desk.with(|window| window.button_up(x, y, PointerButton::Middle));
     screen.draw();
     assert_eq!(screen.sent(), "\x1b[<1;5;3M\x1b[<1;5;3m");
-    screen.runtime.wheel_event(WheelEvent::new(0.0, 17.0).at(x, y));
+    screen.desk.with(|window| window.wheel_event(WheelEvent::new(0.0, 17.0).at(x, y)));
     screen.draw();
     assert_eq!(screen.sent(), "\x1b[<64;5;3M\x1b[<64;5;3M");
 
@@ -214,7 +193,7 @@ fn programs_get_the_mouse_when_they_ask() {
 fn the_wheel_moves_the_cursor_in_full_screen_programs() {
     let mut screen = Screen::showing("\x1b[?1049h");
     let (x, y) = screen.at(4, 2);
-    screen.runtime.wheel_event(WheelEvent::new(0.0, -8.5).at(x, y));
+    screen.desk.with(|window| window.wheel_event(WheelEvent::new(0.0, -8.5).at(x, y)));
     screen.draw();
     assert_eq!(screen.sent(), "\x1b[B");
 }
@@ -239,30 +218,30 @@ fn pasting_a_command_asks_first() {
 #[test]
 fn an_input_method_shows_what_it_is_composing() {
     let mut screen = Screen::showing("$ ");
-    screen.runtime.window_focus(true);
-    screen.runtime.ime(Ime::Preedit("にほ".into(), None, Vec::new()));
+    screen.desk.with(|window| window.window_focus(true));
+    screen.desk.with(|window| window.ime(Ime::Preedit("にほ".into(), None, Vec::new())));
     screen.draw();
-    assert!(screen.runtime.find("composing").is_some());
+    assert!(screen.desk.with(|window| window.find("composing")).is_some());
     assert_eq!(screen.sent(), "");
-    screen.runtime.ime(Ime::Commit("日本".into()));
+    screen.desk.with(|window| window.ime(Ime::Commit("日本".into())));
     screen.draw();
-    assert!(screen.runtime.find("composing").is_none());
+    assert!(screen.desk.with(|window| window.find("composing")).is_none());
     assert_eq!(screen.sent(), "日本");
 }
 
 #[test]
 fn programs_hear_about_focus_when_they_ask() {
     let mut screen = Screen::showing("\x1b[?1004h");
-    screen.runtime.window_focus(true);
-    screen.runtime.window_focus(false);
-    assert!(screen.sent().ends_with("\x1b[I\x1b[O"));
+    screen.desk.with(|window| window.window_focus(false));
+    screen.desk.with(|window| window.window_focus(true));
+    assert!(screen.sent().ends_with("\x1b[O\x1b[I"));
 }
 
 #[test]
 fn option_types_letters_or_works_as_alt() {
     let mut screen = Screen::showing("");
     let mut press = |option_is_alt, text: &str, base, shift| {
-        screen.runtime.state.pane.option_is_alt = option_is_alt;
+        screen.pane().option_is_alt = option_is_alt;
         let event = KeyEvent { key: Key::Text(text.into()), mods: Mods { alt: true, shift, ..Mods::default() } };
         let stroke = crate::keys::Stroke { action: libghostty_vt::key::Action::Press, base: Some(base), option_is_alt };
         crate::keys::send(screen.shell(), &event, stroke);
