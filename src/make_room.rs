@@ -5,6 +5,7 @@ use std::time::Duration;
 use crate::layout::Layout;
 use crate::tabs::Rect;
 
+#[cfg_attr(windows, allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Reading {
     Frame(Rect),
@@ -136,6 +137,7 @@ impl<D: Desktop> MakeRoom<D> {
     }
 
     /// Makes room beside the window of an app that the user went to.
+    #[cfg_attr(windows, allow(dead_code))]
     pub fn follow(&mut self, process: i32) {
         self.look_for(process, 0);
     }
