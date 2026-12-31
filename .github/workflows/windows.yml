@@ -2,6 +2,9 @@ name: Windows
 
 on:
   push:
+    branches: ["**"]
+    # scripts/release.sh pushes these.
+    tags: ["v*"]
     paths-ignore:
       - "**.md"
       - "docs/**"
@@ -46,3 +49,22 @@ jobs:
           name: term-windows-x64
           path: build/rune/release/term.exe
           if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Add the Windows app to the release and publish it
+        run: |
+          gh run download "$GITHUB_RUN_ID" --name term-windows-x64
+          mv term.exe Term-Windows-x64.exe
+          gh release upload "$GITHUB_REF_NAME" Term-Windows-x64.exe --clobber
+          gh release edit "$GITHUB_REF_NAME" --draft=false

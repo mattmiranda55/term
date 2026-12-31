@@ -61,6 +61,21 @@ Cmd+K finds a session, a layout or a machine by name.
 | Cmd+click | Open a web link, a mail link or a file |
 | Cmd+, | Settings: themes, colors, font, cursor, overlay, layouts, start at login |
 
+## Download
+
+Each version on the [Releases page](https://github.com/mattmiranda55/term/releases) has both downloads:
+
+- `Term-macOS-arm64.zip` for a Mac with Apple silicon.
+- `Term-Windows-x64.exe` for Windows. It has not been used on a PC yet.
+
+On a Mac, Term is not signed with an Apple developer certificate or checked by Apple, so macOS blocks a downloaded copy the first time you open it. To open it anyway:
+
+1. Try to open Term, then close the warning.
+2. Go to System Settings > Privacy & Security, scroll down and click Open Anyway.
+3. Confirm with your password.
+
+A copy you build yourself opens without the warning.
+
 ## Good to know
 
 - New tabs and splits start in the folder you are in. A split of a terminal that is connected with ssh connects to the same machine.
@@ -87,7 +102,7 @@ open build/Term.app
 
 ## Build for Windows
 
-GitHub Actions builds `term.exe` after every push. Open the newest run on the [Windows page](https://github.com/mattmiranda55/term/actions/workflows/windows.yml) and download `term-windows-x64` at the bottom. GitHub asks you to sign in first, and keeps each download for 90 days.
+GitHub Actions also builds `term.exe` after every push, for trying a change before a release. Open the newest run on the [Windows page](https://github.com/mattmiranda55/term/actions/workflows/windows.yml) and download `term-windows-x64` at the bottom. GitHub asks you to sign in first, and keeps each download for 90 days.
 
 To build it yourself, install [rustup](https://rustup.rs), the Visual Studio C++ build tools, Zig 0.17 and Git, then run this in Git Bash:
 
@@ -115,6 +130,16 @@ The Windows version compiles, but it has not been used on a PC yet. These are mi
 - AI tools tell Term whether they are working, need you or are done through the program status messages (OSC 7501), an open standard. Claude Code, Codex, Copilot CLI, OpenCode, Pi, Crush, Goose, Qwen Code and OpenClaw send them. There is nothing to install in them, and nothing in Term is made for only one of them.
 - Programs that send no status can still send a notification (OSC 9 or OSC 777) or ring the bell. Both mark the terminal until you look at it, and a notification also becomes an alert. Gemini CLI sends notifications once `general.enableNotifications` is on in its settings. Neither one says whether the program needs you or is done, so Term does not guess. They are ignored from a program that sends a status.
 - The app is signed ad hoc, never with a certificate.
+
+## Release
+
+Set the new version in `Cargo.toml` and `Info.plist`, run `cargo check` so that `Cargo.lock` follows, commit and push. Then run this on a Mac with Apple silicon:
+
+```bash
+scripts/release.sh
+```
+
+It builds the Mac app here and puts it in a draft release. GitHub Actions then builds the Windows app, adds it to the same release and publishes it.
 
 ## Tests
 
@@ -147,13 +172,3 @@ The steps to measure CPU use, and to compare it with iTerm2, are in [benchmarks/
 - [Rune](https://github.com/anomalyco/rune) at the commit in `scripts/get-rune.sh`, cloned into `vendor/rune`.
 - [libghostty-rs](https://github.com/uzaaft/libghostty-rs) for the terminal, which builds Ghostty's `libghostty-vt` with Zig.
 - [portable-pty](https://crates.io/crates/portable-pty) for the shell process.
-
-## Opening a downloaded copy
-
-Term is not signed with an Apple developer certificate or checked by Apple, so macOS blocks a downloaded copy the first time you open it. To open it anyway:
-
-1. Try to open Term, then close the warning.
-2. Go to System Settings > Privacy & Security, scroll down and click Open Anyway.
-3. Confirm with your password.
-
-A copy you build yourself opens without the warning.
