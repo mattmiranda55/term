@@ -12,6 +12,7 @@ use rune::{
     Tx, Waker, WheelEvent, el, grid, text,
 };
 
+use crate::files::{self, Editor, Folders};
 use crate::keys::{self, Stroke};
 use crate::app::Term;
 use crate::machines::{Connection, Machines};
@@ -537,19 +538,22 @@ impl Pane {
     // Mouse
 
     /// Selects text, opens links, or tells a program about the button.
-    pub fn drag(&mut self, drag: &mut Drag, tx: &mut Tx) {
+    pub fn drag(&mut self, drag: &mut Drag, editor: Editor, tx: &mut Tx) {
         let at = (drag.x - PADDING.0, drag.y - PADDING.1);
-        let Some(shell) = &mut self.shell else { return };
         let held = tx.mods();
+        if matches!(drag.phase, Phase::Down)
+            && tx.button() == PointerButton::Primary
+            && is_link_key(held)
+            && let Some(link) = self.link_at(at)
+        {
+            self.is_selecting = false;
+            open(&link, editor, tx);
+            return;
+        }
+        let Some(shell) = &mut self.shell else { return };
         match drag.phase {
             Phase::Down => {
                 self.is_selecting = false;
-                if tx.button() == PointerButton::Primary && is_link_key(held) {
-                    if let Some(link) = shell.url_at(at) {
-                        open(&link.address, tx);
-                        return;
-                    }
-                }
                 if shell.takes_mouse() && !held.shift {
                     self.reported = button(tx.button());
                     shell.mouse(mouse::Action::Press, self.reported, keys::mods(held), at);
@@ -602,10 +606,14 @@ impl Pane {
 
     /// Looks for a link under the pointer. Called too when a modifier key goes down or up.
     pub fn find_link(&mut self, held: Mods) {
-        self.link = match (&self.shell, self.pointer) {
-            (Some(shell), Some(at)) if is_link_key(held) => shell.url_at(at),
-            _ => None,
-        };
+        self.link = self.pointer.filter(|_| is_link_key(held)).and_then(|at| self.link_at(at));
+    }
+
+    fn link_at(&self, at: (f32, f32)) -> Option<Url> {
+        // The names on another machine say nothing about the files here.
+        let is_here = cfg!(target_os = "macos") && self.session.target.is_none();
+        let folders = self.folder().filter(|_| is_here).map(|folder| Folders::new(&folder));
+        self.shell.as_ref()?.url_at(at, folders.as_ref())
     }
 
     pub fn wheel(&mut self, event: WheelEvent) -> bool {
@@ -711,8 +719,12 @@ fn button(button: PointerButton) -> Option<mouse::Button> {
     }
 }
 
-fn open(address: &str, tx: &mut Tx) {
-    if !url::is_safe(address) || tx.open_url(address).is_err() {
+fn open(link: &Url, editor: Editor, tx: &mut Tx) {
+    let is_open = match &link.file {
+        Some(file) => files::open(file, editor),
+        None => url::is_safe(&link.address) && tx.open_url(&link.address).is_ok(),
+    };
+    if !is_open {
         system::beep();
     }
 }
@@ -731,8 +743,9 @@ pub fn mouse_input(view: El, id: PaneId) -> El {
                 term.leave_find(id, tx);
                 term.focus_pane(id);
             }
+            let editor = term.preferences.editor;
             if let Some(pane) = term.panes.get_mut(&id) {
-                pane.drag(drag, tx);
+                pane.drag(drag, editor, tx);
             }
         })
         .on_pointer_move_local(move |term: &mut Term, event, tx| {

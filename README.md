@@ -58,7 +58,7 @@ Cmd+K finds a session, a layout or a machine by name.
 | Return, Shift+Return | Next older match, next newer match |
 | Cmd+plus, Cmd+minus, Cmd+0 | Larger, smaller and normal text |
 | Cmd+Shift+K | Clear the screen |
-| Cmd+click | Open a web or mail link |
+| Cmd+click | Open a web link, a mail link or a file |
 | Cmd+, | Settings: themes, colors, font, cursor, overlay, layouts, start at login |
 
 ## Good to know
@@ -66,6 +66,7 @@ Cmd+K finds a session, a layout or a machine by name.
 - New tabs and splits start in the folder you are in. A split of a terminal that is connected with ssh connects to the same machine.
 - Dragging selects text and copies it. A double click picks a word and a triple click a line. Option selects a rectangle, and Shift selects when a program has the mouse.
 - When an ssh connection is lost, a bar at the bottom of the terminal says so. Cmd+R types the same ssh command again. It also works on a connection that hangs, and asks before it closes one that is open.
+- A file name such as `src/app.rs:42` opens in your editor at that line. Pick the editor in Settings under General. This does not work for files on another machine.
 - Right-click a machine in the sidebar to give it a color.
 - Pasting text that could run a command asks first.
 - Each terminal keeps about 10,000 lines of history.
@@ -99,8 +100,9 @@ Shortcuts use Ctrl+Shift in place of Cmd, and Alt in place of Shift or Option. T
 The Windows version compiles, but it has not been used on a PC yet. These are missing there:
 
 - "Make room".
+- Opening files with a click.
 - Reading which folder a shell is in. New tabs, layouts and reopened windows start in your home folder.
-- Reading which program a shell is running. Term does not notice an ssh connection that you type yourself, does not ask before closing a running program, and loses track of AI tools.
+- Reading which program a shell is running. Term does not notice an ssh connection that you type yourself, does not ask before closing a running program, and loses track of AI tools. Reconnect types its command right away, even while ssh is still open.
 
 ## Decisions
 

@@ -12,6 +12,7 @@ use rune_kit_core::{
 use crate::alerts;
 use crate::app::Term;
 use crate::commands::{self, Command};
+use crate::files::Editor;
 use crate::icons;
 use crate::layout::Edge;
 use crate::layouts;
@@ -557,7 +558,25 @@ fn general(term: &Term, k: &Kit) -> Vec<El> {
     if let Some(error) = &term.page.login_error {
         rows.push(problem(k, "login-error", format!("Start at login was not changed: {error}")));
     }
-    vec![section(k, "AI tools", alerts), section(k, "", rows)]
+    let mut sections = vec![section(k, "AI tools", alerts)];
+    if cfg!(target_os = "macos") {
+        let editors = Editor::installed();
+        let names: Vec<&str> = editors.iter().map(|editor| editor.name()).collect();
+        let current = editors.iter().position(|editor| *editor == term.preferences.editor);
+        let picker = SegmentedControl::new(&names, current)
+            .key("editor")
+            .label("Open files in")
+            .fit()
+            .on_pick(move |term: &mut Term, index, _| {
+                term.preferences.editor = editors[index];
+                term.preferences.save();
+            })
+            .build(k);
+        let about = "Cmd+click a file name in a terminal. Folders open in Finder.";
+        sections.push(section(k, "Files", vec![line(k, "Open files in", about, picker)]));
+    }
+    sections.push(section(k, "", rows));
+    sections
 }
 
 #[cfg(test)]

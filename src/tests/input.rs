@@ -9,12 +9,12 @@ use crate::shell::{News, ProgramStatus, Shell, State};
 use crate::system::tests::{answer_with, asked};
 use crate::window;
 
-struct Screen {
-    desk: Desk,
+pub struct Screen {
+    pub desk: Desk,
 }
 
 impl Screen {
-    fn showing(text: &str) -> Screen {
+    pub fn showing(text: &str) -> Screen {
         let mut screen = Screen { desk: Desk::new() };
         screen.shell().write_to_screen(text.as_bytes());
         screen.shell().update_rows();
@@ -22,11 +22,11 @@ impl Screen {
         screen
     }
 
-    fn draw(&mut self) {
+    pub fn draw(&mut self) {
         self.desk.draw();
     }
 
-    fn pane(&mut self) -> &mut Pane {
+    pub fn pane(&mut self) -> &mut Pane {
         self.desk.runtime.state.panes.values_mut().next().unwrap()
     }
 
@@ -46,14 +46,14 @@ impl Screen {
         self.draw();
     }
 
-    fn click(&mut self, column: u16, row: u16) {
+    pub fn click(&mut self, column: u16, row: u16) {
         let (x, y) = self.at(column, row);
         self.desk.with(|window| window.pointer_down(x, y));
         self.desk.with(|window| window.pointer_up(x, y));
         self.draw();
     }
 
-    fn hold(&mut self, mods: Mods) {
+    pub fn hold(&mut self, mods: Mods) {
         self.desk.with(|window| window.physical_input(PhysicalInput::Modifiers(mods)));
     }
 
@@ -143,7 +143,7 @@ fn clearing_keeps_the_line_being_typed() {
 
 #[test]
 fn command_click_opens_links() {
-    let mut screen = Screen::showing("see (https://example.com/a_(b)). \x1b]8;;file:///etc/passwd\x07secret\x1b]8;;\x07");
+    let mut screen = Screen::showing("see (https://example.com/a_(b)). \x1b]8;;ssh://web1\x07secret\x1b]8;;\x07");
     screen.click(10, 0);
     assert!(screen.desk.with(|window| window.take_url_requests()).is_empty());
     screen.hold(COMMAND);
@@ -162,11 +162,11 @@ fn a_link_is_found_across_lines() {
     let mut screen = Screen::showing(&format!("{}https://example.com/long/path end", "-".repeat(80)));
     let columns = screen.shell().columns;
     let at = |column: u16, row: u16| (f32::from(column) * 8.0 + 4.0, f32::from(row) * 17.0 + 8.0);
-    let link = screen.shell().url_at(at(2, 1)).unwrap();
+    let link = screen.shell().url_at(at(2, 1), None).unwrap();
     assert_eq!(link.address, "https://example.com/long/path");
     assert_eq!(link.cells, [(0, 80, columns - 1), (1, 0, 108 - columns)]);
-    assert_eq!(screen.shell().url_at(at(2, 1)), screen.shell().url_at(at(85, 0)));
-    assert_eq!(screen.shell().url_at(at(3, 0)), None);
+    assert_eq!(screen.shell().url_at(at(2, 1), None), screen.shell().url_at(at(85, 0), None));
+    assert_eq!(screen.shell().url_at(at(3, 0), None), None);
 }
 
 #[test]

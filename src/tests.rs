@@ -16,6 +16,7 @@ use crate::pane;
 
 mod alerts;
 mod desk;
+mod files;
 mod input;
 mod layouts;
 mod machines;

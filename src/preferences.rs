@@ -6,6 +6,7 @@ use std::error::Error;
 use rune::WindowPlacement;
 use rune::prefs::{FromPrefsValue, Prefs, ToPrefsValue};
 
+use crate::files::Editor;
 use crate::layout::Edge;
 use crate::machines::Profile;
 use crate::make_room::SavedChange;
@@ -43,6 +44,8 @@ pub struct Preferences {
     pub alerts_when_needed: bool,
     pub alerts_when_done: bool,
     pub alerts_for_messages: bool,
+    /// What opens the files that the user clicks.
+    pub editor: Editor,
     pub profiles: Vec<Profile>,
     /// The hosts in ~/.ssh/config that the sidebar leaves out.
     pub hidden_hosts: BTreeSet<String>,
@@ -79,6 +82,7 @@ impl Preferences {
                 .unwrap_or(standard.cursor_shape),
         };
         let edge = store.get::<String>("overlayEdge");
+        let editor = store.get::<String>("editor");
         let changes: Vec<SavedRoom> = store.get("roomChanges").unwrap_or_default();
         let profiles: Vec<SavedProfile> = store.get("sshProfiles").unwrap_or_default();
         let hidden: Vec<String> = store.get("hiddenSSHHosts").unwrap_or_default();
@@ -106,6 +110,10 @@ impl Preferences {
             alerts_when_needed: store.get("alertsWhenNeeded").unwrap_or(true),
             alerts_when_done: store.get("alertsWhenDone").unwrap_or(false),
             alerts_for_messages: store.get("alertsForMessages").unwrap_or(true),
+            editor: Editor::ALL
+                .into_iter()
+                .find(|known| editor.as_deref() == Some(known.id()))
+                .unwrap_or_else(|| Editor::installed()[0]),
             profiles: profiles
                 .into_iter()
                 .map(|[name, host, user, port]| Profile { name, host, user, port })
@@ -156,6 +164,7 @@ impl Preferences {
             alerts_when_needed,
             alerts_when_done,
             alerts_for_messages,
+            editor,
             profiles,
             hidden_hosts,
             machine_colors,
@@ -192,6 +201,7 @@ impl Preferences {
         put(store, "alertsWhenNeeded", Some(*alerts_when_needed))?;
         put(store, "alertsWhenDone", Some(*alerts_when_done))?;
         put(store, "alertsForMessages", Some(*alerts_for_messages))?;
+        put(store, "editor", Some(editor.id().to_string()))?;
         put(store, "sshProfiles", Some(profiles))?;
         put(store, "hiddenSSHHosts", Some(hidden))?;
         put(store, "machineColors", Some(colors))?;

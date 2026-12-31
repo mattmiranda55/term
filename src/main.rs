@@ -6,6 +6,7 @@ mod app;
 mod commands;
 mod drag;
 mod find;
+mod files;
 mod icons;
 mod jump;
 mod keys;

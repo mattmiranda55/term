@@ -1,7 +1,9 @@
-//! Finds web and mail links in terminal text.
+//! Finds web links, mail links and file names in terminal text.
 
 use libghostty_vt::Terminal;
 use libghostty_vt::point::{Coordinate, Point, Space};
+
+use crate::files::{self, Folders, Place};
 
 /// The rows to look through above and below the pointer, for a link that wraps.
 const MOST_ROWS: u32 = 32;
@@ -10,6 +12,8 @@ const MOST_ROWS: u32 = 32;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Url {
     pub address: String,
+    /// The file on this machine that it names.
+    pub file: Option<Place>,
     pub cells: Vec<(u16, u16, u16)>,
 }
 
@@ -27,8 +31,8 @@ struct Cell {
     target: String,
 }
 
-/// The link at a cell of the visible screen.
-pub fn at(terminal: &Terminal<'_>, x: u16, y: u16) -> Option<Url> {
+/// The link at a cell of the visible screen. File names count when there are folders to look in.
+pub fn at(terminal: &Terminal<'_>, x: u16, y: u16, folders: Option<&Folders>) -> Option<Url> {
     let pointer = terminal.grid_ref(Point::Viewport(Coordinate { x, y: y.into() })).ok()?;
     let pointer = terminal.point_from_grid_ref(pointer, Space::Screen).ok()??;
     let row = |y| terminal.grid_ref(Point::Screen(Coordinate { x: 0, y })).ok()?.row().ok();
@@ -50,15 +54,20 @@ pub fn at(terminal: &Terminal<'_>, x: u16, y: u16) -> Option<Url> {
         }
     }
     let index = cells.iter().position(|cell| (cell.x, cell.y) == (pointer.x, pointer.y))?;
-    let (start, end, address) = if cells[index].target.is_empty() {
+    let (start, end, address, file) = if cells[index].target.is_empty() {
         let text: Vec<char> = cells.iter().map(|cell| cell.text).collect();
-        let (start, end) = find(&text, index)?;
-        (start, end, text[start..end].iter().collect())
+        let (start, end, file) = match find(&text, index) {
+            Some((start, end)) => (start, end, None),
+            None => folders?.at(&text, index).map(|(start, end, file)| (start, end, Some(file)))?,
+        };
+        (start, end, text[start..end].iter().collect(), file)
     } else {
         let is_same = |cell: &&Cell| cell.target == cells[index].target;
         let start = index - cells[..index].iter().rev().take_while(is_same).count();
         let end = index + cells[index..].iter().take_while(is_same).count();
-        (start, end, cells[index].target.clone())
+        let address = cells[index].target.clone();
+        let file = folders.and_then(|_| files::from_address(&address));
+        (start, end, address, file)
     };
 
     let top = terminal.grid_ref(Point::Viewport(Coordinate { x: 0, y: 0 })).ok()?;
@@ -71,7 +80,7 @@ pub fn at(terminal: &Terminal<'_>, x: u16, y: u16) -> Option<Url> {
             _ => covered.push((y, cell.x, cell.x)),
         }
     }
-    Some(Url { address, cells: covered })
+    Some(Url { address, file, cells: covered })
 }
 
 fn read(terminal: &Terminal<'_>, x: u16, y: u32) -> Option<Cell> {

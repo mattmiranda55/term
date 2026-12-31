@@ -185,6 +185,18 @@ impl Desktop for OtherApps {
     }
 }
 
+pub fn host_name() -> String {
+    #[cfg(unix)]
+    {
+        let mut bytes = vec![0u8; 256];
+        assert_eq!(unsafe { libc::gethostname(bytes.as_mut_ptr().cast(), bytes.len()) }, 0);
+        let length = bytes.iter().position(|byte| *byte == 0).unwrap();
+        String::from_utf8_lossy(&bytes[..length]).into_owned()
+    }
+    #[cfg(windows)]
+    std::env::var("COMPUTERNAME").unwrap()
+}
+
 pub fn beep() {
     if is_offscreen() {
         return;

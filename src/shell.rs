@@ -25,6 +25,7 @@ use rune::{Color, GridRow, Span, TextStyle, Waker};
 
 use crate::search::Finder;
 use crate::theme::{CursorShape, ScreenColors};
+use crate::files::Folders;
 use crate::{link, process, theme, url};
 
 /// The reader stops here until the parser catches up, so fast output cannot fill memory.
@@ -666,9 +667,9 @@ impl Shell {
         self.terminal().0.scroll_viewport(ScrollViewport::Delta(lines)).unwrap();
     }
 
-    pub fn url_at(&self, at: (f32, f32)) -> Option<url::Url> {
+    pub fn url_at(&self, at: (f32, f32), folders: Option<&Folders>) -> Option<url::Url> {
         let (column, row) = self.cell_at(at);
-        url::at(&self.terminal().0, column, row)
+        url::at(&self.terminal().0, column, row, folders)
     }
 
     fn cell_at(&self, (x, y): (f32, f32)) -> (u16, u16) {
