@@ -15,7 +15,9 @@ open "build/Term Rune.app"
 ```
 
 - Ctrl+` opens the overlay, focuses it when another app has the keyboard, or hides it.
-- Cmd+V pastes.
+- Dragging selects text and copies it. A double click picks a word and a triple click a line. Option selects a rectangle, and Shift selects when a program has the mouse.
+- Cmd+C, Cmd+V and Cmd+A copy, paste and select all. Pasting text that could run a command asks first. Cmd+Shift+K clears the screen.
+- Cmd+click opens web and mail links.
 - Closing the regular window ends its shell and leaves the app running. Click the Dock icon to open it again.
 - Cmd+Q quits.
 
@@ -41,7 +43,7 @@ cargo run -- --window window --snap ../build/window.png --scene sample --scale 2
 
 ## Left out
 
-Text selection and copy, mouse input for programs, links, tabs, splits, a second regular window, settings, input methods, and the notch shape. The regular window resizes freely instead of one character at a time.
+Tabs, splits, a second regular window, settings, and the notch shape. With a US keyboard, Option+E, I, N, U and ` start an accent, where the Swift app sends them as Alt. The regular window resizes freely instead of one character at a time.
 
 ## Parts
 

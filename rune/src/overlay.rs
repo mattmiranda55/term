@@ -4,9 +4,11 @@ use rune::{
 };
 
 use crate::pane::{self, HasPane, PADDING, Pane};
-use crate::theme;
+use crate::theme::Look;
 
 pub const SIZE: (f32, f32) = (650.0, 240.0);
+/// How solid the background is.
+const OPACITY: f32 = 0.8;
 const CORNER: f32 = 14.0;
 const SHORTCUT: &str = "ctrl+`";
 
@@ -54,8 +56,9 @@ impl Overlay {
             self.hide(tx);
             return true;
         }
+        let has_news = self.pane.take_news(tx);
         // Hidden, the change stays marked, so a busy shell does not wake the app again.
-        self.is_open && self.pane.update()
+        self.is_open && (self.pane.update() || has_news)
     }
 
     fn key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -68,19 +71,14 @@ impl Overlay {
 
     fn view(&self, _: &mut Cx<Overlay>) -> El {
         // Taller than the window, so its rounded top corners are cut off at the edge of the screen.
-        let panel = el()
+        let panel = pane::mouse_input::<Overlay>(el().w_full().h_full()).px(PADDING.0).py(PADDING.1);
+        let background = el()
             .absolute(0.0, -CORNER)
             .size(SIZE.0, SIZE.1 + CORNER)
-            .px(PADDING.0)
-            .pt(PADDING.1 + CORNER)
             .radius(CORNER)
-            .fill(theme::background().alpha(theme::OPACITY))
-            .system_material(SystemMaterial::Popover)
-            .on_wheel(pane::wheel::<Overlay>);
-        el().w_full().h_full().child(match self.pane.view() {
-            Some(screen) => panel.child(screen),
-            None => panel,
-        })
+            .fill(self.pane.background().alpha(OPACITY))
+            .system_material(SystemMaterial::Popover);
+        el().w_full().h_full().child(background).child(panel.child(self.pane.view()))
     }
 }
 
@@ -94,7 +92,22 @@ pub fn app() -> App<Overlay> {
     })
     .windowless();
     let window = app.handle();
-    app.init(move || Overlay { pane: Pane::new(window.clone(), SIZE), window, is_open: false, is_focused: false })
+    let look = Look::default();
+    let style = pane::style(&look, &look.colors());
+    app.init(move || {
+        let pane = Pane::new(window.clone(), style, SIZE);
+        Overlay { pane, window, is_open: false, is_focused: false }
+    })
         .global_shortcut(SHORTCUT, Overlay::toggle)
-        .on_focus(|overlay, is_focused, _| overlay.is_focused = is_focused)
+        .on_focus(|overlay, is_focused, _| {
+            overlay.is_focused = is_focused;
+            overlay.pane.set_focus(is_focused);
+        })
+        .on_key_up_capture(|overlay, event, tx| {
+            overlay.pane.key_up(event, tx);
+            false
+        })
+        .on_ime(|overlay, event, _| overlay.pane.ime(event))
+        .on_modifiers(|overlay, held, _| overlay.pane.find_link(held))
+        .on_input_source_change(|overlay, source, _| overlay.pane.option_is_alt = pane::option_is_alt(&source))
 }

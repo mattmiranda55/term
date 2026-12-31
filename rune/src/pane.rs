@@ -1,41 +1,87 @@
 use std::sync::Arc;
+use std::time::Duration;
 
+use libghostty_vt::key::Action;
+use libghostty_vt::mouse;
+use libghostty_vt::terminal::CursorStyle;
 use portable_pty::CommandBuilder;
-use rune::{AppHandle, El, Family, KeyEvent, TextStyle, Tx, Waker, WheelEvent, grid};
+use rune::{
+    AppHandle, Color, Cursor, Drag, El, Family, Ime, InputSource, KeyEvent, Mods, Phase, PointerButton, PointerEvent,
+    TextStyle, Tx, Waker, WheelEvent, el, grid, text,
+};
 
-use crate::shell::Shell;
-use crate::{keys, theme};
+use crate::keys::{self, Stroke};
+use crate::shell::{self, Shell, Style};
+use crate::theme::{Colors, Look};
+use crate::url::{self, Url};
+use crate::system;
 
 /// The space around the text.
-pub const PADDING: (f32, f32) = (12.0, 8.0);
+pub const PADDING: (f32, f32) = (10.0, 6.0);
+/// A wheel notch scrolls this many lines.
+const NOTCH_LINES: f32 = 3.0;
+/// How often a selection held above or below the screen scrolls it.
+const SCROLL_REPEAT: Duration = Duration::from_millis(15);
+/// Paste questions show this much of the text.
+const SHOWN_PASTE: usize = 500;
 
-/// One shell and how it is drawn. The overlay and the window each have one.
+/// One shell and how it is drawn.
 pub struct Pane {
     wake: Waker,
     pub shell: Option<Shell>,
-    pub text: TextStyle,
-    cell: (f32, f32),
+    pub style: Style,
     size: (u16, u16),
     /// Part of a line left over from the last scroll.
     scrolled: f32,
+    pub is_focused: bool,
+    pub option_is_alt: bool,
+    /// The last place of the pointer, while it is over the pane.
+    pointer: Option<(f32, f32)>,
+    /// The link under the pointer while Cmd is held.
+    link: Option<Url>,
+    is_selecting: bool,
+    /// The button that a program in the shell was told about.
+    reported: Option<mouse::Button>,
+    /// What an input method is composing.
+    composing: String,
+    pub title: String,
 }
 
 pub trait HasPane: 'static {
     fn pane(&mut self) -> &mut Pane;
 }
 
+/// The font, its size and the colors as a terminal draws them.
+pub fn style(look: &Look, colors: &Colors) -> Style {
+    // Rune keeps font names forever.
+    let font = Family::Named(look.font.clone().leak());
+    let text = TextStyle::new(look.font_size, 400.0).family(font);
+    let advance = rune::text::advance("0", text);
+    let width = advance.round().max(1.0);
+    Style {
+        text: TextStyle { tracking: width - advance, ..text },
+        cell: (width, (look.font_size * 1.3).round()),
+        colors: colors.screen,
+        cursor_shape: look.cursor_shape,
+    }
+}
+
 impl Pane {
-    pub fn new<S: 'static>(window: AppHandle<S>, size: (f32, f32)) -> Pane {
-        let text = TextStyle::new(13.0, 400.0).family(Family::Named("Paper Mono"));
-        let advance = rune::text::advance("0", text);
-        let width = advance.round();
+    pub fn new<S: 'static>(window: AppHandle<S>, style: Style, size: (f32, f32)) -> Pane {
         let mut pane = Pane {
             wake: Arc::new(move || window.wake()),
             shell: None,
-            text: TextStyle { tracking: width - advance, ..text },
-            cell: (width, 17.0),
+            style,
             size: (0, 0),
             scrolled: 0.0,
+            is_focused: false,
+            option_is_alt: false,
+            pointer: None,
+            link: None,
+            is_selecting: false,
+            reported: None,
+            composing: String::new(),
+            title: String::new(),
         };
         pane.resize(size);
         pane
@@ -49,8 +95,8 @@ impl Pane {
 
     /// Fits the shell to a view of this many points.
     pub fn resize(&mut self, (width, height): (f32, f32)) {
-        let columns = (width - PADDING.0 * 2.0) / self.cell.0;
-        let rows = (height - PADDING.1 * 2.0) / self.cell.1;
+        let columns = (width - PADDING.0 * 2.0) / self.style.cell.0;
+        let rows = (height - PADDING.1 * 2.0) / self.style.cell.1;
         self.size = (columns.max(2.0) as u16, rows.max(1.0) as u16);
         if let Some(shell) = &mut self.shell {
             shell.resize(self.size.0, self.size.1);
@@ -67,7 +113,7 @@ impl Pane {
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         command.env("TERM_PROGRAM", "term-rune");
-        self.shell = Some(Shell::start(self.size.0, self.size.1, self.text, command, self.wake.clone()));
+        self.shell = Some(Shell::start(self.size.0, self.size.1, self.style, command, self.wake.clone()));
     }
 
     /// Draws what the shell wrote. Returns whether anything changed.
@@ -76,6 +122,24 @@ impl Pane {
         let changed = shell.take_changed();
         if changed {
             shell.update_rows();
+            self.link = None;
+        }
+        changed
+    }
+
+    /// Does what programs asked for since the last call. Returns whether anything changed.
+    pub fn take_news(&mut self, tx: &mut Tx) -> bool {
+        let Some(shell) = &self.shell else { return false };
+        let news = shell.take_news();
+        if news.bell {
+            system::beep();
+        }
+        if let Some(text) = news.copied {
+            tx.copy(text);
+        }
+        let changed = news.title.is_some();
+        if let Some(title) = news.title {
+            self.title = title;
         }
         changed
     }
@@ -84,38 +148,285 @@ impl Pane {
         self.shell.as_ref().is_some_and(Shell::has_ended)
     }
 
-    pub fn view(&self) -> Option<El> {
-        let shell = self.shell.as_ref()?;
-        let screen = grid(shell.columns, self.cell.0, self.cell.1, shell.rows.clone()).key("screen").ime_cursor();
-        Some(match shell.cursor {
-            Some((column, row)) => screen.grid_caret(column, row).grid_caret_color(theme::cursor().alpha(0.6)),
-            None => screen,
-        })
+    pub fn set_focus(&mut self, is_focused: bool) {
+        self.is_focused = is_focused;
+        if !is_focused {
+            self.composing.clear();
+        }
+        if let Some(shell) = &mut self.shell {
+            shell.focus(is_focused);
+        }
     }
+
+    // Keyboard
+
+    pub fn key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        let Some(shell) = &mut self.shell else { return false };
+        match keys::shortcut(event) {
+            Some(('c', false)) => {
+                match shell.selected_text() {
+                    Some(text) => tx.copy(text),
+                    None => system::beep(),
+                }
+                return true;
+            }
+            Some(('a', false)) => {
+                shell.select_all();
+                shell.update_rows();
+                return true;
+            }
+            Some(('k', true)) => {
+                shell.clear();
+                shell.update_rows();
+                return true;
+            }
+            _ => {}
+        }
+        let action = if tx.key_repeat() { Action::Repeat } else { Action::Press };
+        let stroke = Stroke { action, base: tx.key_base(), option_is_alt: self.option_is_alt };
+        let handled = keys::send(shell, event, stroke);
+        shell.update_rows();
+        handled
+    }
+
+    pub fn key_up(&mut self, event: &KeyEvent, tx: &mut Tx) {
+        if let Some(shell) = &mut self.shell {
+            let stroke = Stroke { action: Action::Release, base: tx.key_base(), option_is_alt: self.option_is_alt };
+            keys::send(shell, event, stroke);
+        }
+    }
+
+    /// Text that an input method is composing or has finished.
+    pub fn ime(&mut self, event: &Ime) -> bool {
+        let Some(shell) = &mut self.shell else { return false };
+        match event {
+            Ime::Preedit(text, ..) => self.composing.clone_from(text),
+            Ime::Commit(text) => {
+                self.composing.clear();
+                shell.text(text);
+                shell.update_rows();
+            }
+            Ime::Disabled => self.composing.clear(),
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        let Some(shell) = &mut self.shell else { return };
+        if text.is_empty() {
+            return;
+        }
+        if shell.is_unsafe_to_paste(text) {
+            let shown: String = text.chars().take(SHOWN_PASTE).collect();
+            if !system::confirm("Paste text that may run commands?", &shown, "Paste") {
+                return;
+            }
+        }
+        shell.paste(text);
+        shell.update_rows();
+    }
+
+    // Mouse
+
+    /// Selects text, opens links, or tells a program about the button.
+    pub fn drag(&mut self, drag: &mut Drag, tx: &mut Tx) {
+        let at = (drag.x - PADDING.0, drag.y - PADDING.1);
+        let Some(shell) = &mut self.shell else { return };
+        let held = tx.mods();
+        match drag.phase {
+            Phase::Down => {
+                self.is_selecting = false;
+                if tx.button() == PointerButton::Primary && is_link_key(held) {
+                    if let Some(link) = shell.url_at(at) {
+                        open(&link.address, tx);
+                        return;
+                    }
+                }
+                if shell.takes_mouse() && !held.shift {
+                    self.reported = button(tx.button());
+                    shell.mouse(mouse::Action::Press, self.reported, keys::mods(held), at);
+                } else if tx.button() == PointerButton::Primary {
+                    self.is_selecting = true;
+                    shell.press(at, Duration::from_secs_f64(tx.double_click_interval()));
+                    shell.update_rows();
+                }
+            }
+            Phase::Move => {
+                if self.reported.is_some() {
+                    shell.mouse(mouse::Action::Motion, self.reported, keys::mods(held), at);
+                } else if self.is_selecting {
+                    shell.drag(at, held.alt);
+                    shell.update_rows();
+                    if at.1 < 0.0 || at.1 > f32::from(self.size.1) * self.style.cell.1 {
+                        tx.drag_repeat_after(SCROLL_REPEAT);
+                    }
+                }
+            }
+            Phase::Up => {
+                if let Some(button) = self.reported.take() {
+                    shell.mouse(mouse::Action::Release, Some(button), keys::mods(held), at);
+                } else if std::mem::take(&mut self.is_selecting) {
+                    shell.release();
+                    if let Some(text) = shell.selected_text() {
+                        tx.copy(text);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn pointer_moved(&mut self, event: PointerEvent, tx: &mut Tx) {
+        let at = (event.x - PADDING.0, event.y - PADDING.1);
+        self.pointer = Some(at);
+        self.find_link(tx.mods());
+        if let Some(shell) = &mut self.shell
+            && !event.pressing
+            && shell.takes_mouse()
+        {
+            shell.mouse(mouse::Action::Motion, None, keys::mods(tx.mods()), at);
+        }
+    }
+
+    pub fn pointer_left(&mut self) {
+        self.pointer = None;
+        self.link = None;
+    }
+
+    /// Looks for a link under the pointer. Called too when a modifier key goes down or up.
+    pub fn find_link(&mut self, held: Mods) {
+        self.link = match (&self.shell, self.pointer) {
+            (Some(shell), Some(at)) if is_link_key(held) => shell.url_at(at),
+            _ => None,
+        };
+    }
+
+    pub fn wheel(&mut self, event: WheelEvent) -> bool {
+        let Some(shell) = &mut self.shell else { return false };
+        self.scrolled += match event.ticks {
+            Some(ticks) if !event.precise => ticks * NOTCH_LINES,
+            // The same speed as Ghostty's own apps.
+            _ => event.dy * 2.0 / self.style.cell.1,
+        };
+        let lines = self.scrolled.trunc();
+        self.scrolled -= lines;
+        if lines != 0.0 {
+            let at = (event.x - PADDING.0, event.y - PADDING.1);
+            shell.wheel(-lines as isize, keys::mods(event.mods), at);
+            shell.update_rows();
+            self.link = None;
+        }
+        true
+    }
+
+    // Drawing
+
+    /// The terminal's own background, which a program can change.
+    pub fn background(&self) -> Color {
+        self.shell.as_ref().map_or(Color::srgb(self.style.colors.background), |shell| shell.background)
+    }
+
+    pub fn view(&self) -> El {
+        let Some(shell) = &self.shell else { return el() };
+        let (width, height) = self.style.cell;
+        let mut screen = grid(shell.columns, width, height, shell.rows.clone()).key("screen");
+        if self.is_focused {
+            screen = screen.ime_cursor();
+        }
+        if let Some(cursor) = &shell.cursor {
+            screen = screen.grid_caret(cursor.column, cursor.row);
+        }
+        let mut view = el().size(f32::from(shell.columns) * width, shell.rows.len() as f32 * height).child(screen);
+        if let Some(link) = &self.link {
+            for (row, first, last) in &link.cells {
+                let (x, y) = (f32::from(*first) * width, f32::from(*row + 1) * height - 2.0);
+                let line = el().absolute(x, y).size(f32::from(last - first + 1) * width, 1.0);
+                view = view.child(line.fill(Color::srgb(self.style.colors.text)));
+            }
+        }
+        if let Some(cursor) = &shell.cursor {
+            view = view.child(self.cursor(cursor));
+            if !self.composing.is_empty() {
+                let (x, y) = (f32::from(cursor.column) * width, f32::from(cursor.row) * height);
+                let letters = text(self.composing.clone()).font(self.style.text).color(shell.background);
+                view = view.child(el().key("composing").absolute(x, y).h(height).fill(cursor.color).child(letters));
+            }
+        }
+        view.cursor(self.pointer_shape(shell))
+    }
+
+    fn cursor(&self, cursor: &shell::Cursor) -> El {
+        let (cell, height) = self.style.cell;
+        let width = f32::from(cursor.columns) * cell;
+        let at = el().key("cursor").absolute(f32::from(cursor.column) * cell, f32::from(cursor.row) * height);
+        let shape = if self.is_focused { cursor.style } else { CursorStyle::BlockHollow };
+        match shape {
+            CursorStyle::Bar => at.size(2.0, height).fill(cursor.color),
+            CursorStyle::Underline => {
+                at.size(width, height).child(el().absolute(0.0, height - 2.0).size(width, 2.0).fill(cursor.color))
+            }
+            CursorStyle::BlockHollow => at.size(width, height).border(1.0, cursor.color),
+            _ => {
+                let letter = grid(cursor.columns, cell, height, vec![cursor.letter.clone()]).a11y_hidden();
+                at.size(width, height).fill(cursor.color).child(letter)
+            }
+        }
+    }
+
+    fn pointer_shape(&self, shell: &Shell) -> Cursor {
+        if self.link.is_some() {
+            return Cursor::Pointer;
+        }
+        match shell.pointer_shape() {
+            mouse::Shape::Text | mouse::Shape::VerticalText => Cursor::Text,
+            mouse::Shape::Pointer => Cursor::Pointer,
+            _ => Cursor::Default,
+        }
+    }
+}
+
+fn is_link_key(held: Mods) -> bool {
+    if cfg!(target_os = "macos") { held.logo } else { held.ctrl }
+}
+
+fn button(button: PointerButton) -> Option<mouse::Button> {
+    match button {
+        PointerButton::Primary => Some(mouse::Button::Left),
+        PointerButton::Secondary => Some(mouse::Button::Right),
+        PointerButton::Middle => Some(mouse::Button::Middle),
+        _ => None,
+    }
+}
+
+fn open(address: &str, tx: &mut Tx) {
+    if !url::is_safe(address) || tx.open_url(address).is_err() {
+        system::beep();
+    }
+}
+
+/// Whether Option works as Alt with this keyboard. Other layouts need Option to type some letters.
+pub fn option_is_alt(source: &InputSource) -> bool {
+    let id = source.source_id.as_deref();
+    ["com.apple.keylayout.US", "com.apple.keylayout.USInternational-PC"].map(Some).contains(&id)
 }
 
 pub fn key<S: HasPane>(state: &mut S, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if event.is_command('v') && cfg!(target_os = "macos") {
-        tx.read_clipboard(|state: &mut S, content, _| {
-            if let Some(shell) = &mut state.pane().shell {
-                shell.paste(content.text());
-            }
-        });
+    if keys::shortcut(event) == Some(('v', false)) {
+        tx.read_clipboard(|state: &mut S, content, _| state.pane().paste(content.text()));
         return true;
     }
-    let base = tx.key_base();
-    state.pane().shell.as_mut().is_some_and(|shell| keys::send(shell, event, base))
+    state.pane().key(event, tx)
 }
 
-pub fn wheel<S: HasPane>(state: &mut S, event: WheelEvent, _: &mut Tx) -> bool {
-    let pane = state.pane();
-    let Some(shell) = &mut pane.shell else { return false };
-    pane.scrolled += event.dy / pane.cell.1;
-    let lines = pane.scrolled.trunc();
-    pane.scrolled -= lines;
-    if lines != 0.0 {
-        shell.scroll(-lines as isize);
-        shell.update_rows();
-    }
-    true
+/// Makes a view send its mouse input to the pane.
+pub fn mouse_input<S: HasPane>(view: El) -> El {
+    view.pointer_buttons([PointerButton::Secondary, PointerButton::Middle])
+        .on_drag(|state: &mut S, drag: &mut Drag, tx| state.pane().drag(drag, tx))
+        .on_pointer_move_local(|state: &mut S, event, tx| state.pane().pointer_moved(event, tx))
+        .on_hover_change(|state: &mut S, is_over, _| {
+            if !is_over {
+                state.pane().pointer_left();
+            }
+        })
+        .on_wheel(|state: &mut S, event, _| state.pane().wheel(event))
 }

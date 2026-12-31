@@ -2,8 +2,11 @@ mod keys;
 mod link;
 mod overlay;
 mod pane;
+mod process;
 mod shell;
+mod system;
 mod theme;
+mod url;
 mod window;
 
 use rune::{AnyWindowSpec, WindowOptions, WindowSpec};
@@ -27,7 +30,7 @@ fn main() {
 fn sample(pane: &mut pane::Pane) {
     let (columns, rows) = pane.size();
     let (input, _) = std::sync::mpsc::channel();
-    let mut shell = shell::Shell::screen(columns, rows, pane.text, input);
+    let mut shell = shell::Shell::screen(columns, rows, pane.style, input);
     shell.write_to_screen(
         "\x1b[1;32mmatt@mac\x1b[0m \x1b[34m~/dev/term\x1b[0m $ ls\r\n\
          \x1b[1;34mSources\x1b[0m  Package.swift  \x1b[3mREADME.md\x1b[0m  \x1b[4mlink\x1b[0m\r\n\
@@ -39,6 +42,7 @@ fn sample(pane: &mut pane::Pane) {
     );
     shell.update_rows();
     pane.shell = Some(shell);
+    pane.is_focused = true;
 }
 
 #[cfg(test)]

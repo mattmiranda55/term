@@ -5,20 +5,31 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use portable_pty::CommandBuilder;
-use rune::{Env, Key, KeyEvent, Mods, TextStyle};
+use rune::{Env, Key, KeyEvent, Mods};
 
-use crate::shell::{MOST_WAITING, Shell};
-use crate::{keys, overlay, window};
+use libghostty_vt::key::Action;
+
+use crate::keys::{self, Stroke};
+use crate::shell::{MOST_WAITING, Shell, Style};
+use crate::theme::Look;
+use crate::{overlay, pane, window};
+
+mod input;
+
+fn style() -> Style {
+    let look = Look::default();
+    pane::style(&look, &look.colors())
+}
 
 fn screen() -> (Shell, Receiver<Vec<u8>>) {
     let (input, sent) = channel();
-    (Shell::screen(40, 5, TextStyle::new(13.0, 400.0).mono(), input), sent)
+    (Shell::screen(40, 5, style(), input), sent)
 }
 
 fn run(script: &str) -> Shell {
     let mut command = CommandBuilder::new("/bin/sh");
     command.args(["-c", script]);
-    Shell::start(40, 5, TextStyle::new(13.0, 400.0).mono(), command, Arc::new(|| {}))
+    Shell::start(40, 5, style(), command, Arc::new(|| {}))
 }
 
 fn wait_until(shell: &mut Shell, done: impl Fn(&Shell) -> bool) {
@@ -46,7 +57,7 @@ fn line(shell: &Shell, row: usize) -> String {
 fn pressed(key: Key, mods: Mods, base: Option<char>, setup: &[u8]) -> String {
     let (mut shell, sent) = screen();
     shell.write_to_screen(setup);
-    keys::send(&mut shell, &KeyEvent { key, mods }, base);
+    keys::send(&mut shell, &KeyEvent { key, mods }, Stroke { action: Action::Press, base, option_is_alt: false });
     String::from_utf8(sent.try_iter().flatten().collect()).unwrap()
 }
 
@@ -101,7 +112,8 @@ fn only_changed_rows_are_rebuilt() {
     let kept = |row: usize| Rc::ptr_eq(&before[row], &shell.rows[row]);
     assert!(kept(0) && kept(1) && kept(4));
     assert_eq!(line(&shell, 2), "three");
-    assert_eq!(shell.cursor, Some((5, 2)));
+    let cursor = shell.cursor.as_ref().unwrap();
+    assert_eq!((cursor.column, cursor.row), (5, 2));
 }
 
 #[test]
@@ -188,8 +200,7 @@ fn a_busy_shell_wakes_the_app_once_until_it_looks() {
     let counter = wakes.clone();
     let mut command = CommandBuilder::new("/bin/sh");
     command.args(["-c", "seq 1 200000; sleep 100"]);
-    let style = TextStyle::new(13.0, 400.0).mono();
-    let mut shell = Shell::start(40, 5, style, command, Arc::new(move || _ = counter.fetch_add(1, Ordering::Relaxed)));
+    let mut shell = Shell::start(40, 5, style(), command, Arc::new(move || _ = counter.fetch_add(1, Ordering::Relaxed)));
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(wakes.load(Ordering::Relaxed), 1);
     assert!(shell.take_changed());
@@ -202,7 +213,7 @@ fn typing_reaches_the_shell_in_both_windows() {
     let env = || Env { system_dark: true, scale: 2.0 };
     let screen = |pane: &mut crate::pane::Pane, input| {
         let (columns, rows) = pane.size();
-        pane.shell = Some(Shell::screen(columns, rows, pane.text, input));
+        pane.shell = Some(Shell::screen(columns, rows, pane.style, input));
     };
     let letter = KeyEvent { key: Key::Text("l".into()), mods: Mods::default() };
     let enter = KeyEvent { key: Key::Enter, mods: Mods::default() };
@@ -233,7 +244,7 @@ fn the_window_starts_a_shell_that_fits_and_follows_its_size() {
     runtime.frame(0.0);
     runtime.frame(1.0 / 60.0);
     let shell = runtime.state.pane.shell.as_ref().unwrap();
-    assert_eq!((shell.columns, shell.rows.len()), (97, 26));
+    assert_eq!((shell.columns, shell.rows.len()), (97, 27));
     runtime.set_viewport((400.0, 300.0), 2.0);
     runtime.frame(2.0 / 60.0);
     runtime.frame(3.0 / 60.0);
@@ -260,8 +271,7 @@ fn flood_command() -> CommandBuilder {
 #[test]
 #[ignore]
 fn speed_of_everything() {
-    let style = TextStyle::new(13.0, 400.0).mono();
-    let mut shell = Shell::start(97, 28, style, flood_command(), Arc::new(|| {}));
+    let mut shell = Shell::start(97, 28, style(), flood_command(), Arc::new(|| {}));
     let start = Instant::now();
     wait_until(&mut shell, Shell::has_ended);
     println!("everything: {:.2} s", start.elapsed().as_secs_f64());

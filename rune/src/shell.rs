@@ -1,20 +1,30 @@
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
-use libghostty_vt::effect::OnPtyWrite;
-use libghostty_vt::key::{Action, Encoder, Event, Key, Mods};
+use libghostty_vt::color::Rgb;
+use libghostty_vt::effect::{
+    ClipboardWrite, OnBell, OnClipboardWrite, OnProgramStatus, OnPtyWrite, OnReset, OnTitleChanged,
+    ProgramStatus as Report, ProgramStatusState,
+};
+use libghostty_vt::fmt::{Format, Formatter};
+use libghostty_vt::key::{Action, Encoder, Event, Key, Mods, OptionAsAlt};
 use libghostty_vt::mode::Mode;
+use libghostty_vt::point::{Coordinate, Point};
 use libghostty_vt::render::{CellIterator, Dirty, RowIteration, RowIterator};
-use libghostty_vt::screen::CellWide;
+use libghostty_vt::screen::{CellWide, Screen as ScreenKind};
+use libghostty_vt::selection::gesture::{DragEvent, Geometry, Gesture, PressEvent, ReleaseEvent};
 use libghostty_vt::style::Underline;
-use libghostty_vt::terminal::ScrollViewport;
-use libghostty_vt::{RenderState, Terminal, paste};
+use libghostty_vt::terminal::{CursorStyle, ScrollViewport};
+use libghostty_vt::{RenderState, Terminal, focus, mouse, paste};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use rune::{Color, GridRow, Span, TextStyle, Waker};
 
-use crate::{link, theme};
+use crate::theme::{CursorShape, ScreenColors};
+use crate::{link, process, theme, url};
 
 /// The reader stops here until the parser catches up, so fast output cannot fill memory.
 pub const MOST_WAITING: usize = 1 << 20;
@@ -31,12 +41,44 @@ struct Waiting {
     closed: bool,
 }
 
+/// What a program, such as Claude Code, says it is doing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProgramStatus {
+    pub state: State,
+    /// A fixed name for the program, such as claude-code.
+    pub app: Option<String>,
+    /// One line about what it is doing or waiting for.
+    pub message: Option<String>,
+}
+
+/// In order of how much each one needs the user.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum State {
+    Idle,
+    Working,
+    Done,
+    Error,
+    /// Cannot go on until the user does something.
+    Blocked,
+}
+
+/// What happened since the window last looked, besides text. Only the latest of each is kept.
+#[derive(Default, Debug, PartialEq)]
+pub struct News {
+    pub title: Option<String>,
+    pub bell: bool,
+    /// `Some(None)` when the program takes its status back.
+    pub status: Option<Option<ProgramStatus>>,
+    pub copied: Option<String>,
+}
+
 /// What the reader, the parser and the window share.
 struct Shared {
     waiting: Mutex<Waiting>,
     ready: Condvar,
     taken: Condvar,
     screen: Mutex<Screen>,
+    news: Arc<Mutex<News>>,
     changed: AtomicBool,
     ended: AtomicBool,
 }
@@ -77,27 +119,133 @@ impl Shared {
             std::mem::swap(&mut waiting.bytes, &mut bytes);
             drop(waiting);
             self.taken.notify_one();
+            let had_news = *self.news.lock().unwrap() != News::default();
             self.screen.lock().unwrap().0.vt_write(&bytes);
             bytes.clear();
-            if !self.changed.swap(true, Ordering::AcqRel) {
+            let has_news = *self.news.lock().unwrap() != News::default();
+            if has_news && !had_news {
+                self.changed.store(true, Ordering::Release);
+                wake();
+            } else if !self.changed.swap(true, Ordering::AcqRel) {
                 wake();
             }
         }
     }
 }
 
-struct Replies(Sender<Vec<u8>>);
+/// Hears what programs ask of the terminal, on the thread that parses their output.
+struct Listener {
+    input: Sender<Vec<u8>>,
+    news: Arc<Mutex<News>>,
+}
 
-impl OnPtyWrite for Replies {
+impl OnPtyWrite for Listener {
     fn on_pty_write<'t>(&mut self, _: &'t Terminal<'_>, data: &'t [u8]) {
         // Fails only after the shell has ended.
-        let _ = self.0.send(data.to_vec());
+        let _ = self.input.send(data.to_vec());
     }
+}
+
+impl OnTitleChanged for Listener {
+    fn on_title_changed(&mut self, terminal: &Terminal<'_>) {
+        let title = String::from_utf8_lossy(terminal.title().unwrap()).into_owned();
+        self.news.lock().unwrap().title = Some(title);
+    }
+}
+
+impl OnBell for Listener {
+    fn on_bell(&mut self, _: &Terminal<'_>) {
+        self.news.lock().unwrap().bell = true;
+    }
+}
+
+impl OnReset for Listener {
+    fn on_reset(&mut self, _: &Terminal<'_>) {
+        self.news.lock().unwrap().status = Some(None);
+    }
+}
+
+impl OnProgramStatus for Listener {
+    fn on_program_status<'t>(&mut self, _: &'t Terminal<'_>, report: Report<'t>) {
+        // A report with an id is about one of several things the program is doing, not the program itself.
+        if !report.id().is_empty() {
+            return;
+        }
+        let state = match report.state() {
+            Ok(ProgramStatusState::Idle) => State::Idle,
+            Ok(ProgramStatusState::Working) => State::Working,
+            Ok(ProgramStatusState::Done) => State::Done,
+            Ok(ProgramStatusState::Blocked) => State::Blocked,
+            Ok(ProgramStatusState::Error) => State::Error,
+            Ok(ProgramStatusState::Clear) => {
+                self.news.lock().unwrap().status = Some(None);
+                return;
+            }
+            _ => return,
+        };
+        let text = |bytes: &[u8]| (!bytes.is_empty()).then(|| String::from_utf8_lossy(bytes).into_owned());
+        let status = ProgramStatus { state, app: text(report.app()), message: text(report.message()) };
+        self.news.lock().unwrap().status = Some(Some(status));
+    }
+}
+
+impl OnClipboardWrite for Listener {
+    fn on_clipboard_write<'t>(
+        &mut self,
+        _: &'t Terminal<'_>,
+        write: ClipboardWrite<'t>,
+    ) -> libghostty_vt::effect::Replied {
+        let text = write.contents().find(|content| content.mime == b"text/plain");
+        if let Some(text) = text {
+            self.news.lock().unwrap().copied = Some(String::from_utf8_lossy(text.data).into_owned());
+        }
+        write.reply(Ok(())).finish()
+    }
+}
+
+/// How the terminal is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Style {
+    pub text: TextStyle,
+    /// The width and height of one character, in points.
+    pub cell: (f32, f32),
+    pub colors: ScreenColors,
+    pub cursor_shape: CursorShape,
+}
+
+/// The cursor, and the character under it.
+pub struct Cursor {
+    pub column: u16,
+    pub row: u16,
+    pub columns: u16,
+    pub style: CursorStyle,
+    pub color: Color,
+    pub letter: Rc<GridRow>,
 }
 
 struct Process {
     child: Box<dyn Child + Send + Sync>,
     master: Box<dyn MasterPty + Send>,
+    terminal: Option<PathBuf>,
+}
+
+#[cfg(unix)]
+fn terminal_path(master: &dyn MasterPty) -> Option<PathBuf> {
+    // The name of this end of the terminal, not the shell's end, is the one that ptsname answers with.
+    let fd = master.as_raw_fd()?;
+    let mut name = [0u8; 128];
+    // Missing from the libc crate on macOS.
+    unsafe extern "C" {
+        fn ptsname_r(fd: libc::c_int, name: *mut libc::c_char, size: libc::size_t) -> libc::c_int;
+    }
+    let failed = unsafe { ptsname_r(fd, name.as_mut_ptr().cast(), name.len()) } != 0;
+    let name = std::ffi::CStr::from_bytes_until_nul(&name).ok()?;
+    (!failed).then(|| PathBuf::from(name.to_str().unwrap()))
+}
+
+#[cfg(windows)]
+fn terminal_path(_: &dyn MasterPty) -> Option<PathBuf> {
+    None
 }
 
 /// A terminal screen, and the shell writing to it when there is one.
@@ -107,12 +255,19 @@ pub struct Shell {
     row_iterator: RowIterator<'static>,
     cell_iterator: CellIterator<'static>,
     encoder: Encoder<'static>,
+    mouse: mouse::Encoder<'static>,
+    gesture: Gesture<'static>,
+    started: Instant,
     input: Sender<Vec<u8>>,
     process: Option<Process>,
-    style: TextStyle,
+    style: Style,
+    /// Set when every row has to be drawn again.
+    is_stale: bool,
     pub columns: u16,
     pub rows: Vec<Rc<GridRow>>,
-    pub cursor: Option<(u16, u16)>,
+    pub cursor: Option<Cursor>,
+    /// Programs can change it, so it is not always the theme's.
+    pub background: Color,
 }
 
 impl Drop for Shell {
@@ -120,7 +275,10 @@ impl Drop for Shell {
         self.shared.waiting.lock().unwrap().closed = true;
         self.shared.ready.notify_one();
         self.shared.taken.notify_one();
-        let Some(Process { mut child, master }) = self.process.take() else { return };
+        let Some(Process { mut child, master, terminal }) = self.process.take() else { return };
+        if let Some(terminal) = terminal {
+            process::end_all(&terminal);
+        }
         // On its own thread, because a shell with unread output cannot exit until the pty closes.
         std::thread::spawn(move || {
             drop(master);
@@ -133,16 +291,30 @@ impl Drop for Shell {
 
 impl Shell {
     /// A screen without a shell. `input` receives what a shell would.
-    pub fn screen(columns: u16, rows: u16, style: TextStyle, input: Sender<Vec<u8>>) -> Shell {
+    pub fn screen(columns: u16, rows: u16, style: Style, input: Sender<Vec<u8>>) -> Shell {
         let mut terminal = Terminal::new(columns, rows).unwrap();
-        terminal.register_effects(Replies(input.clone())).unwrap().with_on_pty_write().unwrap();
-        terminal.set_default_color_palette(Some(theme::palette())).unwrap();
+        let news = Arc::<Mutex<News>>::default();
+        terminal
+            .register_effects(Listener { input: input.clone(), news: news.clone() })
+            .and_then(|effects| effects.with_on_pty_write())
+            .and_then(|effects| effects.with_on_title_changed())
+            .and_then(|effects| effects.with_on_bell())
+            .and_then(|effects| effects.with_on_reset())
+            .and_then(|effects| effects.with_on_program_status())
+            .and_then(|effects| effects.with_on_clipboard_write())
+            .unwrap();
+        // A blinking cursor redraws forever, even when nothing changes.
+        terminal.enable_default_cursor_blink(false).unwrap();
+        set_colors(&mut terminal, &style);
+        let mut mouse = mouse::Encoder::new().unwrap();
+        mouse.set_track_last_cell(true);
         Shell {
             shared: Arc::new(Shared {
                 waiting: Mutex::default(),
                 ready: Condvar::new(),
                 taken: Condvar::new(),
                 screen: Mutex::new(Screen(terminal)),
+                news,
                 changed: AtomicBool::new(false),
                 ended: AtomicBool::new(false),
             }),
@@ -150,16 +322,21 @@ impl Shell {
             row_iterator: RowIterator::new().unwrap(),
             cell_iterator: CellIterator::new().unwrap(),
             encoder: Encoder::new().unwrap(),
+            mouse,
+            gesture: Gesture::new().unwrap(),
+            started: Instant::now(),
             input,
             process: None,
             style,
+            is_stale: false,
             columns,
-            rows: empty_rows(rows, style),
+            rows: empty_rows(rows, style.text),
             cursor: None,
+            background: Color::srgb(style.colors.background),
         }
     }
 
-    pub fn start(columns: u16, rows: u16, style: TextStyle, command: CommandBuilder, wake: Waker) -> Shell {
+    pub fn start(columns: u16, rows: u16, style: Style, command: CommandBuilder, wake: Waker) -> Shell {
         let pair = native_pty_system().openpty(pty_size(columns, rows)).unwrap();
         let child = pair.slave.spawn_command(command).unwrap();
         drop(pair.slave);
@@ -180,7 +357,8 @@ impl Shell {
         std::thread::spawn(move || shared.read(reader));
         let shared = shell.shared.clone();
         std::thread::spawn(move || shared.parse(wake));
-        shell.process = Some(Process { child, master: pair.master });
+        let terminal = terminal_path(&*pair.master);
+        shell.process = Some(Process { child, master: pair.master, terminal });
         shell
     }
 
@@ -203,7 +381,7 @@ impl Shell {
         }
         self.terminal().0.resize(columns, rows, 0, 0).unwrap();
         self.columns = columns;
-        self.rows = empty_rows(rows, self.style);
+        self.rows = empty_rows(rows, self.style.text);
         if let Some(process) = &self.process {
             process.master.resize(pty_size(columns, rows)).unwrap();
         }
@@ -219,18 +397,59 @@ impl Shell {
         self.shared.waiting.lock().unwrap().bytes.len()
     }
 
+    pub fn take_news(&self) -> News {
+        std::mem::take(&mut self.shared.news.lock().unwrap())
+    }
+
+    /// Changes the font and colors of what is on the screen too.
+    pub fn restyle(&mut self, style: Style) {
+        if style == self.style {
+            return;
+        }
+        let shape_changed = style.cursor_shape != self.style.cursor_shape;
+        self.style = style;
+        self.is_stale = true;
+        let mut screen = self.shared.screen.lock().unwrap();
+        set_colors(&mut screen.0, &style);
+        if shape_changed && screen.0.is_vt_ground().unwrap() {
+            screen.0.vt_write(b"\x1b[0 q");
+        }
+    }
+
     /// Rebuilds the rows that changed. The others keep their finished layout.
     pub fn update_rows(&mut self) {
-        let snapshot = self.render.update(&self.shared.screen.lock().unwrap().0).unwrap();
-        let everything = matches!(snapshot.dirty().unwrap(), Dirty::Full);
+        let screen = self.shared.screen.lock().unwrap();
+        let snapshot = self.render.update(&screen.0).unwrap();
+        let everything = matches!(snapshot.dirty().unwrap(), Dirty::Full) || std::mem::take(&mut self.is_stale);
+        let colors = snapshot.colors().unwrap();
+        self.background = color(colors.background);
         let cursor = snapshot.cursor().unwrap();
-        self.cursor = cursor.viewport.filter(|_| cursor.visible).map(|at| (at.x, at.y));
+        self.cursor = cursor.viewport.filter(|_| cursor.visible).map(|at| {
+            let column = if at.at_wide_tail { at.x - 1 } else { at.x };
+            let (columns, letter) = letter(&screen.0, column, at.y, self.style, color(colors.background));
+            Cursor {
+                column,
+                row: at.y,
+                columns,
+                style: cursor.visual_style,
+                color: colors.cursor.map_or(Color::srgb(self.style.colors.cursor), color),
+                letter: Rc::new(letter),
+            }
+        });
+        // The parser can go on while the rows are drawn.
+        drop(screen);
 
+        let ink = Ink {
+            text: color(colors.foreground),
+            background: color(colors.background),
+            selection: Color::srgb(self.style.colors.selection),
+            selected_text: Color::srgb(self.style.colors.selected_text),
+        };
         let mut rows = self.row_iterator.update(&snapshot).unwrap();
         let mut y = 0;
         while let Some(row) = rows.next() {
             if everything || row.dirty().unwrap() {
-                self.rows[y] = Rc::new(draw_row(row, &mut self.cell_iterator, self.style));
+                self.rows[y] = Rc::new(draw_row(row, &mut self.cell_iterator, self.style.text, &ink));
                 row.set_dirty(false).unwrap();
             }
             y += 1;
@@ -238,21 +457,42 @@ impl Shell {
         snapshot.set_dirty(Dirty::Clean).unwrap();
     }
 
-    pub fn key(&mut self, key: Key, mods: Mods, text: Option<&str>, unshifted: Option<char>) {
+    // Keyboard
+
+    pub fn key(&mut self, press: Press) {
         let mut event = Event::new().unwrap();
-        event.set_action(Action::Press).set_key(key).set_mods(mods);
-        if let Some(text) = text {
-            event.set_utf8(Some(text)).set_consumed_mods(mods & (Mods::SHIFT | Mods::ALT));
+        event.set_action(press.action).set_key(press.key).set_mods(press.mods);
+        if let Some(text) = press.text {
+            let used = if press.option_is_alt { Mods::SHIFT } else { Mods::SHIFT | Mods::ALT };
+            event.set_utf8(Some(text)).set_consumed_mods(press.mods & used);
         }
-        if let Some(unshifted) = unshifted {
+        if let Some(unshifted) = press.unshifted {
             event.set_unshifted_codepoint(unshifted);
         }
         let mut bytes = Vec::new();
         self.encoder
             .set_options_from_terminal(&self.shared.screen.lock().unwrap().0)
+            .set_macos_option_as_alt(if press.option_is_alt { OptionAsAlt::True } else { OptionAsAlt::False })
             .encode_to_vec(&event, &mut bytes)
             .unwrap();
+        if press.action != Action::Release && !bytes.is_empty() {
+            self.deselect();
+        }
         self.send(bytes);
+    }
+
+    /// Text from an input method.
+    pub fn text(&mut self, text: &str) {
+        self.deselect();
+        self.send(text.as_bytes().to_vec());
+    }
+
+    /// Whether pasting can run a command before the user has seen it.
+    pub fn is_unsafe_to_paste(&self, text: &str) -> bool {
+        if self.terminal().0.mode(Mode::BRACKETED_PASTE).unwrap() {
+            return text.contains("\x1b[201~");
+        }
+        !paste::is_safe(text)
     }
 
     pub fn paste(&mut self, text: &str) {
@@ -265,9 +505,201 @@ impl Shell {
         self.send(encoded);
     }
 
+    /// Tells programs that ask for it whether their terminal has the keyboard.
+    pub fn focus(&mut self, is_focused: bool) {
+        if !self.terminal().0.mode(Mode::FOCUS_EVENT).unwrap() {
+            return;
+        }
+        let mut bytes = vec![0; 8];
+        let event = if is_focused { focus::Event::Gained } else { focus::Event::Lost };
+        let length = event.encode(&mut bytes).unwrap();
+        bytes.truncate(length);
+        self.send_unseen(bytes);
+    }
+
+    // Mouse
+
+    pub fn takes_mouse(&self) -> bool {
+        self.terminal().0.is_mouse_tracking().unwrap()
+    }
+
+    pub fn pointer_shape(&self) -> mouse::Shape {
+        self.terminal().0.mouse_shape().unwrap_or(mouse::Shape::Text)
+    }
+
+    /// Reports the mouse to a program. `at` is in points from the first character.
+    pub fn mouse(&mut self, action: mouse::Action, button: Option<mouse::Button>, mods: Mods, at: (f32, f32)) {
+        let (width, height) = self.style.cell;
+        let mut event = mouse::Event::new().unwrap();
+        event.set_action(action).set_button(button).set_mods(mods);
+        event.set_position(mouse::Position { x: at.0, y: at.1 });
+        let size = mouse::EncoderSize {
+            screen_width: u32::from(self.columns) * width as u32,
+            screen_height: self.rows.len() as u32 * height as u32,
+            cell_width: width as u32,
+            cell_height: height as u32,
+            padding_top: 0,
+            padding_bottom: 0,
+            padding_right: 0,
+            padding_left: 0,
+        };
+        let mut bytes = Vec::new();
+        self.mouse
+            .set_options_from_terminal(&self.shared.screen.lock().unwrap().0)
+            .set_any_button_pressed(button.is_some() && action != mouse::Action::Release)
+            .set_size(size)
+            .unwrap()
+            .encode_to_vec(&event, &mut bytes)
+            .unwrap();
+        self.send_unseen(bytes);
+    }
+
+    /// Scrolls by lines, where up is negative. Programs that fill the screen get it as mouse or arrow keys.
+    pub fn wheel(&mut self, lines: isize, mods: Mods, at: (f32, f32)) {
+        let screen = self.terminal();
+        let takes_mouse = screen.0.is_mouse_tracking().unwrap();
+        let takes_arrows = screen.0.active_screen().unwrap() == ScreenKind::Alternate
+            && screen.0.mode(Mode::ALT_SCROLL).unwrap();
+        drop(screen);
+        if takes_mouse {
+            let button = if lines < 0 { mouse::Button::Four } else { mouse::Button::Five };
+            for _ in 0..lines.unsigned_abs() {
+                self.mouse(mouse::Action::Press, Some(button), mods, at);
+            }
+        } else if takes_arrows {
+            let key = if lines < 0 { Key::ArrowUp } else { Key::ArrowDown };
+            for _ in 0..lines.unsigned_abs() {
+                self.key(Press::new(key, Mods::empty()));
+            }
+        } else {
+            self.scroll(lines);
+        }
+    }
+
     /// Up is negative.
     pub fn scroll(&mut self, lines: isize) {
         self.terminal().0.scroll_viewport(ScrollViewport::Delta(lines)).unwrap();
+    }
+
+    pub fn url_at(&self, at: (f32, f32)) -> Option<url::Url> {
+        let (column, row) = self.cell_at(at);
+        url::at(&self.terminal().0, column, row)
+    }
+
+    fn cell_at(&self, (x, y): (f32, f32)) -> (u16, u16) {
+        let column = (x / self.style.cell.0).clamp(0.0, f32::from(self.columns - 1));
+        let row = (y / self.style.cell.1).clamp(0.0, self.rows.len() as f32 - 1.0);
+        (column as u16, row as u16)
+    }
+
+    // Selection
+
+    /// Starts a selection, or picks a word or line on a second or third press.
+    pub fn press(&mut self, at: (f32, f32), repeat_interval: Duration) {
+        let (x, y) = self.cell_at(at);
+        let screen = self.shared.screen.lock().unwrap();
+        let cell = screen.0.grid_ref(Point::Viewport(Coordinate { x, y: y.into() })).unwrap();
+        let mut event = PressEvent::new().unwrap();
+        event.set_repeat_interval(Some(repeat_interval)).unwrap();
+        event.set_repeat_distance(f64::from(self.style.cell.0)).unwrap();
+        event.set_time(self.started.elapsed()).unwrap();
+        event.set_position(at.0.into(), at.1.into()).unwrap();
+        let selection = event.apply(&mut self.gesture, &screen.0, cell).unwrap();
+        screen.0.set_selection(selection).unwrap();
+    }
+
+    /// Extends the selection to a point, scrolling when it is above or below the screen.
+    pub fn drag(&mut self, at: (f32, f32), is_rectangle: bool) {
+        let height = self.rows.len() as f32 * self.style.cell.1;
+        if at.1 < 0.0 {
+            self.scroll(-1);
+        } else if at.1 > height {
+            self.scroll(1);
+        }
+        let (x, y) = self.cell_at(at);
+        let screen = self.shared.screen.lock().unwrap();
+        let cell = screen.0.grid_ref(Point::Viewport(Coordinate { x, y: y.into() })).unwrap();
+        let geometry = Geometry {
+            columns: self.columns.into(),
+            cell_width: self.style.cell.0 as u32,
+            padding_left: 0,
+            screen_height: height as u32,
+        };
+        let mut event = DragEvent::new().unwrap();
+        event.set_rectangle(is_rectangle).unwrap();
+        event.set_position(at.0.max(0.0).into(), at.1.clamp(0.0, height).into()).unwrap();
+        let selection = event.apply(&mut self.gesture, &screen.0, cell, geometry).unwrap();
+        screen.0.set_selection(selection).unwrap();
+    }
+
+    pub fn release(&mut self) {
+        let screen = self.shared.screen.lock().unwrap();
+        ReleaseEvent::new().unwrap().apply(&mut self.gesture, &screen.0, None).unwrap();
+    }
+
+    pub fn select_all(&mut self) {
+        let screen = self.terminal();
+        let everything = screen.0.select_all().unwrap();
+        screen.0.set_selection(everything).unwrap();
+    }
+
+    fn deselect(&mut self) {
+        self.terminal().0.set_selection(None).unwrap();
+    }
+
+    pub fn selected_text(&self) -> Option<String> {
+        let screen = self.terminal();
+        let selection = screen.0.selection().unwrap()?;
+        let mut formatter = Formatter::new(&screen.0).unwrap();
+        formatter.set_format(Format::Plain).unwrap().set_trim(true).unwrap().set_unwrap(true).unwrap();
+        formatter.set_selection(Some(selection)).unwrap();
+        let text = String::from_utf8_lossy(&formatter.format_alloc(None).unwrap()).into_owned();
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// Removes everything above the cursor's line.
+    pub fn clear(&mut self) {
+        let mut screen = self.terminal();
+        if screen.0.active_screen().unwrap() == ScreenKind::Alternate || !screen.0.is_vt_ground().unwrap() {
+            return;
+        }
+        let above = screen.0.cursor_y().unwrap();
+        if above > 0 {
+            screen.0.vt_write(format!("\x1b[{above}S\x1b[{above}A").as_bytes());
+        }
+        screen.0.vt_write(b"\x1b[3J");
+    }
+
+    // What is running
+
+    /// The program running in the shell, or nothing when the shell is waiting at its prompt.
+    pub fn running_program(&self) -> Option<String> {
+        process::name(self.program()?)
+    }
+
+    /// The full command line of that program.
+    pub fn running_command(&self) -> Option<Vec<String>> {
+        process::arguments(self.program()?)
+    }
+
+    /// The folder that the shell or its running program is in.
+    pub fn folder(&self) -> Option<String> {
+        process::folder(self.foreground()?)
+    }
+
+    #[cfg(unix)]
+    fn foreground(&self) -> Option<i32> {
+        self.process.as_ref()?.master.process_group_leader()
+    }
+
+    #[cfg(windows)]
+    fn foreground(&self) -> Option<i32> {
+        None
+    }
+
+    fn program(&self) -> Option<i32> {
+        let shell = self.process.as_ref()?.child.process_id()? as i32;
+        self.foreground().filter(|pid| *pid != shell)
     }
 
     fn send(&mut self, bytes: Vec<u8>) {
@@ -275,9 +707,58 @@ impl Shell {
             return;
         }
         self.terminal().0.scroll_viewport(ScrollViewport::Bottom).unwrap();
-        // Fails only after the shell has ended.
-        let _ = self.input.send(bytes);
+        self.send_unseen(bytes);
     }
+
+    /// Sends without scrolling to the newest line.
+    fn send_unseen(&mut self, bytes: Vec<u8>) {
+        if !bytes.is_empty() {
+            // Fails only after the shell has ended.
+            let _ = self.input.send(bytes);
+        }
+    }
+}
+
+/// One key going down or up.
+pub struct Press<'a> {
+    pub action: Action,
+    pub key: Key,
+    pub mods: Mods,
+    pub text: Option<&'a str>,
+    pub unshifted: Option<char>,
+    /// Whether Option works as Alt, not as a way to type other letters.
+    pub option_is_alt: bool,
+}
+
+impl Press<'_> {
+    pub fn new(key: Key, mods: Mods) -> Press<'static> {
+        Press { action: Action::Press, key, mods, text: None, unshifted: None, option_is_alt: false }
+    }
+}
+
+fn set_colors(terminal: &mut Terminal<'static>, style: &Style) {
+    terminal.set_default_color_palette(Some(style.colors.palette())).unwrap();
+    terminal.set_default_fg_color(Some(theme::rgb(style.colors.text))).unwrap();
+    terminal.set_default_bg_color(Some(theme::rgb(style.colors.background))).unwrap();
+    terminal.set_default_cursor_color(Some(theme::rgb(style.colors.cursor))).unwrap();
+    terminal.set_default_cursor_style(Some(style.cursor_shape.style())).unwrap();
+}
+
+fn color(rgb: Rgb) -> Color {
+    Color::srgb_u8(rgb.r, rgb.g, rgb.b)
+}
+
+/// The character under a block cursor, drawn in the background's color, and how many columns it takes.
+fn letter(terminal: &Terminal<'_>, x: u16, y: u16, style: Style, ink: Color) -> (u16, GridRow) {
+    let cell = terminal.grid_ref(Point::Viewport(Coordinate { x, y: y.into() })).unwrap();
+    let columns = if cell.cell().unwrap().wide().unwrap() == CellWide::Wide { 2 } else { 1 };
+    let mut letters = ['\0'; 16];
+    let length = cell.graphemes(&mut letters).unwrap();
+    let look = cell.style().unwrap();
+    let text: String = if look.invisible { String::new() } else { letters[..length].iter().collect() };
+    let weight = if look.bold { theme::BOLD } else { style.text.weight };
+    let style = TextStyle { weight, italic: look.italic, ..style.text };
+    (columns, GridRow::new(" ".repeat(columns.into()), Vec::new(), style).cell(0, columns, text, style, ink))
 }
 
 fn empty_rows(rows: u16, style: TextStyle) -> Vec<Rc<GridRow>> {
@@ -288,7 +769,20 @@ fn pty_size(columns: u16, rows: u16) -> PtySize {
     PtySize { rows, cols: columns, pixel_width: 0, pixel_height: 0 }
 }
 
-fn draw_row(row: &RowIteration<'static, '_>, cell_iterator: &mut CellIterator<'static>, style: TextStyle) -> GridRow {
+struct Ink {
+    text: Color,
+    background: Color,
+    selection: Color,
+    selected_text: Color,
+}
+
+fn draw_row(
+    row: &RowIteration<'static, '_>,
+    cell_iterator: &mut CellIterator<'static>,
+    style: TextStyle,
+    colors: &Ink,
+) -> GridRow {
+    let selection = row.selection().unwrap();
     let mut line = String::new();
     let mut spans: Vec<(Look, Span)> = Vec::new();
     let mut fills: Vec<(u16, u16, Color)> = Vec::new();
@@ -297,13 +791,12 @@ fn draw_row(row: &RowIteration<'static, '_>, cell_iterator: &mut CellIterator<'s
     let mut text = String::new();
     let mut x = 0;
     while let Some(cell) = cells.next() {
-        let look = if cell.has_styling().unwrap() {
+        let mut look = if cell.has_styling().unwrap() {
             let style = cell.style().unwrap();
-            let color = |rgb: libghostty_vt::color::Rgb| Color::srgb_u8(rgb.r, rgb.g, rgb.b);
-            let mut ink = cell.fg_color().unwrap().map_or(theme::text(), color);
+            let mut ink = cell.fg_color().unwrap().map_or(colors.text, color);
             let mut fill = cell.bg_color().unwrap().map(color);
             if style.inverse {
-                (ink, fill) = (fill.unwrap_or(theme::background()), Some(ink));
+                (ink, fill) = (fill.unwrap_or(colors.background), Some(ink));
             }
             if style.faint {
                 ink = ink.alpha(0.5);
@@ -317,9 +810,12 @@ fn draw_row(row: &RowIteration<'static, '_>, cell_iterator: &mut CellIterator<'s
                 invisible: style.invisible,
             }
         } else {
-            let fill = cell.bg_color().unwrap().map(|rgb| Color::srgb_u8(rgb.r, rgb.g, rgb.b));
-            Look { fill, ..Look::default() }
+            Look::plain(colors.text, cell.bg_color().unwrap().map(color))
         };
+        if selection.is_some_and(|range| (range.start_x..=range.end_x).contains(&x)) {
+            look.ink = colors.selected_text;
+            look.fill = Some(colors.selection);
+        }
 
         if let Some(fill) = look.fill {
             match fills.last_mut() {
@@ -370,13 +866,11 @@ struct Look {
     invisible: bool,
 }
 
-impl Default for Look {
-    fn default() -> Look {
-        Look { ink: theme::text(), fill: None, bold: false, italic: false, underline: false, invisible: false }
-    }
-}
-
 impl Look {
+    fn plain(ink: Color, fill: Option<Color>) -> Look {
+        Look { ink, fill, bold: false, italic: false, underline: false, invisible: false }
+    }
+
     fn span(&self, start: usize, end: usize) -> Span {
         let mut span = Span::new(start, end).color(self.ink);
         if self.bold {
