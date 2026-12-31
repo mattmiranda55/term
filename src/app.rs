@@ -19,6 +19,7 @@ use crate::make_room::MakeRoom;
 use crate::overlay::{self, Place, Resizing, Reveal};
 use crate::pane::{self, Pane, Start};
 use crate::preferences::{self, Preferences};
+use crate::resume::{self, Programs};
 use crate::saved::{Place as SavedPlace, SavedTab, SavedWindow};
 use crate::settings;
 use crate::shell::Style;
@@ -179,7 +180,13 @@ impl Term {
         // The folder can be gone by now, and a shell cannot start in it then.
         let folder = start.folder.filter(|folder| Path::new(folder).is_dir()).unwrap_or_else(|| self.start_folder());
         let shell = self.preferences.shell.clone();
-        self.panes.insert(pane, Pane::new(wake, self.style, self.option_is_alt, shell, &folder, start.connection));
+        let mut new = Pane::new(wake, self.style, self.option_is_alt, shell, &folder, start.connection);
+        // Elsewhere Term cannot tell which processes belong to a terminal.
+        if cfg!(target_os = "macos") && self.preferences.continues_programs {
+            new.resumes = start.resumes.filter(|program| Path::new(&program.folder).is_dir());
+            new.programs = Some(Programs::new());
+        }
+        self.panes.insert(pane, new);
         pane
     }
 
@@ -247,17 +254,19 @@ impl Term {
     pub fn save_tab(&self, tab: &Tab) -> SavedTab {
         let place = |pane: &PaneId| {
             let pane = &self.panes[pane];
-            SavedPlace { folder: pane.folder(), target: pane.session.target.clone() }
+            let target = pane.session.target.clone();
+            let program = pane.program_to_continue().filter(|_| target.is_none());
+            SavedPlace { folder: pane.folder(), target, program }
         };
         let focused = tab.panes().iter().position(|pane| *pane == tab.focused).unwrap();
         SavedTab { root: tab.root.map(&mut |pane| place(pane)), focused }
     }
 
-    /// Starts new shells in the same places. Programs that were running in them do not start again.
+    /// Starts new shells in the same places, and continues the programs that told how.
     pub fn restore_tab(&mut self, saved: &SavedTab) -> Tab {
         let root = saved.root.map(&mut |place| {
             let connection = place.target.as_ref().and_then(|target| self.machines.connection(target));
-            self.start_pane(Start { folder: place.folder.clone(), connection })
+            self.start_pane(Start { folder: place.folder.clone(), connection, resumes: place.program.clone() })
         });
         let mut tab = Tab { id: self.id(), root, focused: 0 };
         let panes = tab.panes();
@@ -674,6 +683,9 @@ impl Term {
         if self.panes.values().any(Pane::has_changed) {
             self.refresh_after(HIDDEN_REFRESH);
         }
+        if self.panes.values().any(|pane| pane.programs.as_ref().is_some_and(Programs::is_ending)) {
+            self.refresh_after(resume::ENDING);
+        }
         if self.windows.iter().any(|window| window.has_sidebar && window.is_visible) {
             self.refresh_after(SIDEBAR_REFRESH);
         }
@@ -818,7 +830,7 @@ impl Term {
                 let pane = &self.panes[&pane];
                 let connection = pane.session.target.as_ref().and_then(|target| self.machines.connection(target));
                 let connects = connection.is_some();
-                self.split(key, side, Start { folder: pane.folder(), connection });
+                self.split(key, side, Start { folder: pane.folder(), connection, resumes: None });
                 if connects {
                     self.follow_connection();
                 }

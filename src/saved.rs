@@ -4,6 +4,7 @@ use rune::prefs::{FromPrefsValue, ToPrefsValue};
 use rune::rune_json::Value;
 
 use crate::preferences::Frame;
+use crate::resume::Program;
 use crate::ssh::Target;
 use crate::tabs::{Node, Split};
 
@@ -14,6 +15,8 @@ pub struct Place {
     pub folder: Option<String>,
     /// The machine it was connected to with ssh.
     pub target: Option<Target>,
+    /// What ran there and can be continued.
+    pub program: Option<Program>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -51,9 +54,14 @@ fn read<T: FromPrefsValue>(value: &Value, name: &str) -> Option<T> {
 impl ToPrefsValue for Node<Place> {
     fn to_prefs_value(&self) -> Result<Value, String> {
         match self {
-            Node::Pane(Place { folder, target }) => {
+            Node::Pane(Place { folder, target, program }) => {
                 let target = target.clone().map(|Target { host, user, port }| [host, user, port]);
-                object([("folder", folder.to_prefs_value()), ("ssh", target.to_prefs_value())])
+                let program = program.clone().map(|Program { words, folder }| (folder, words));
+                object([
+                    ("folder", folder.to_prefs_value()),
+                    ("ssh", target.to_prefs_value()),
+                    ("program", program.to_prefs_value()),
+                ])
             }
             Node::Split(split) => object([
                 ("sideBySide", split.is_side_by_side.to_prefs_value()),
@@ -70,7 +78,10 @@ impl FromPrefsValue for Node<Place> {
         if value.get("folder").is_some() {
             let target: Option<[String; 3]> = read(value, "ssh")?;
             let target = target.map(|[host, user, port]| Target { host, user, port });
-            return Some(Node::Pane(Place { folder: read(value, "folder")?, target }));
+            // Missing in what older versions saved.
+            let program: Option<(String, Vec<String>)> = read(value, "program").unwrap_or_default();
+            let program = program.map(|(folder, words)| Program { words, folder });
+            return Some(Node::Pane(Place { folder: read(value, "folder")?, target, program }));
         }
         Some(Node::Split(Box::new(Split {
             is_side_by_side: read(value, "sideBySide")?,
@@ -78,6 +89,13 @@ impl FromPrefsValue for Node<Place> {
             first: read(value, "first")?,
             second: read(value, "second")?,
         })))
+    }
+}
+
+impl SavedTab {
+    /// Only the places, for a layout that can be opened many times.
+    pub fn without_programs(&self) -> SavedTab {
+        SavedTab { root: self.root.map(&mut |place| Place { program: None, ..place.clone() }), ..*self }
     }
 }
 

@@ -7,6 +7,9 @@ edition = "2024"
 rune = { path = "vendor/rune/crates/rune" }
 rune-kit-core = { path = "vendor/rune/crates/rune-kit-core", default-features = false, features = ["extra-widgets"] }
 rune-notify = { path = "vendor/rune/crates/rune-notify" }
+rune-base64 = { path = "vendor/rune/crates/rune-base64" }
+rune-rand = { path = "vendor/rune/crates/rune-rand" }
+rune-sha = { path = "vendor/rune/crates/rune-sha" }
 rune-window = { path = "vendor/rune/crates/rune-window" }
 libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "d02969b987f5bb413bff1a08e42c5ad70af4acf8", features = ["vendored"] }
 portable-pty = "0.9.0"

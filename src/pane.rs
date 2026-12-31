@@ -14,6 +14,7 @@ use crate::files::{self, Editor, Folders};
 use crate::keys::{self, Stroke};
 use crate::app::Term;
 use crate::machines::{Connection, Machines};
+use crate::resume::{self, Program, Programs};
 use crate::search::Finder;
 use crate::session::{Facts, Kind, Session};
 use crate::shell::{self, Finished, ProgramStatus, Shell, State, Style};
@@ -72,6 +73,10 @@ pub struct Pane {
     /// Set while the old ssh ends.
     reconnecting_until: Option<Instant>,
     pub session: Session,
+    /// What to continue once the shell starts.
+    pub resumes: Option<Program>,
+    /// None when programs are not continued after a restart.
+    pub programs: Option<Programs>,
     /// Keeps its made up session, for a picture.
     pub is_posed: bool,
     #[cfg(test)]
@@ -86,6 +91,7 @@ pub struct Start {
     /// The start folder from the settings when there is none.
     pub folder: Option<String>,
     pub connection: Option<Connection>,
+    pub resumes: Option<Program>,
 }
 
 /// What a program asked for since the last look.
@@ -154,6 +160,8 @@ impl Pane {
             reconnecting_until: None,
             connection,
             session: Session::starting_in(folder),
+            resumes: None,
+            programs: None,
             is_posed: false,
             #[cfg(test)]
             fake_program: None,
@@ -216,6 +224,11 @@ impl Pane {
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
         command.env("TERM_PROGRAM", "term");
+        // Term can run in another terminal, whose token is not for the programs in this one.
+        command.env_remove(resume::TOKEN);
+        if let Some(programs) = &self.programs {
+            command.env(resume::TOKEN, &programs.token);
+        }
         self.shell = Some(Shell::start(self.size.0, self.size.1, self.style, command, self.wake.clone()));
         self.type_connection();
     }
@@ -223,6 +236,11 @@ impl Pane {
     fn type_connection(&mut self) {
         if let (Some(shell), Some(connection)) = (&mut self.shell, &self.connection) {
             shell.text(&format!("{}\r", connection.command));
+        } else if let (Some(shell), Some(program)) = (&mut self.shell, self.resumes.take()) {
+            // Without the file for it, the terminal is only a shell in the right folder.
+            if let Ok(line) = program.command_line() {
+                shell.text(&format!("{line}\r"));
+            }
         }
     }
 
@@ -294,7 +312,14 @@ impl Pane {
         if let Some(text) = news.copied {
             tx.copy(text);
         }
+        if let Some(programs) = &mut self.programs {
+            for report in &news.resume {
+                programs.hear(report, |process| shell.owner(process));
+            }
+        }
         let mut found = News { session: news.title.is_some() || news.status.is_some(), status: false };
+        // So that it is saved soon.
+        found.session |= !news.resume.is_empty();
         if let Some(title) = news.title {
             self.title = Some(title);
         }
@@ -342,7 +367,7 @@ impl Pane {
         if self.status.as_ref().is_some_and(|status| status.state == State::Notice && status.message.is_some()) {
             return false;
         }
-        let command = if command.is_empty() { "A command".to_string() } else { command };
+        let command = if command.is_empty() || resume::is_own_line(&command) { "A command".to_string() } else { command };
         let state = if has_failed { State::Failed } else { State::Finished };
         self.status = Some(ProgramStatus { state, app: None, message: Some(format!("{command}, {}", length(took))) });
         self.status_since = Instant::now();
@@ -368,6 +393,9 @@ impl Pane {
     pub fn refresh_session(&mut self, machines: &Machines) -> bool {
         if self.is_posed {
             return false;
+        }
+        if let (Some(programs), Some(shell)) = (&mut self.programs, &self.shell) {
+            programs.check(|process| shell.owner(process));
         }
         let program = self.running_program();
         if program.is_none() && self.reconnecting_until.take().is_some_and(|until| Instant::now() < until) {
@@ -423,6 +451,12 @@ impl Pane {
         let is_known = !cfg!(windows) && self.session.kind != Kind::Remote;
         let known = || is_known.then(|| self.session.location.clone());
         self.shell.as_ref().and_then(Shell::folder).or_else(known)
+    }
+
+    /// The program to continue after a restart.
+    pub fn program_to_continue(&self) -> Option<Program> {
+        let program = self.programs.as_ref()?.program();
+        program.or(self.resumes.as_ref()).cloned()
     }
 
     pub fn title(&self) -> String {

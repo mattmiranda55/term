@@ -23,6 +23,7 @@ mod preferences;
 mod process;
 mod reconnect;
 mod reports;
+mod resume;
 mod saved;
 mod search;
 mod session;
@@ -42,6 +43,7 @@ mod window;
 mod windows;
 
 fn main() {
+    resume::run_if_asked();
     let app = app::app();
     alerts::listen(app.handle());
     let handle = app.handle();

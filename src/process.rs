@@ -1,12 +1,21 @@
 //! Reads what is running in a terminal. Windows has no way to ask for these yet, so there they return nothing.
 
-pub use system::{arguments, end_all, folder, name};
+pub use system::{arguments, end_all, folder, name, owner};
+
+/// A process that reported something to its terminal.
+pub struct Owner {
+    /// Tells it apart from a later process with the same number.
+    pub started: u64,
+    pub folder: Option<String>,
+}
 
 #[cfg(target_os = "macos")]
 mod system {
     use std::ffi::{CStr, c_int};
     use std::os::unix::fs::MetadataExt;
     use std::path::Path;
+
+    use super::Owner;
 
     /// From <sys/proc_info.h>.
     const PROC_TTY_ONLY: u32 = 3;
@@ -56,6 +65,17 @@ mod system {
         Some(path.to_string_lossy().into_owned()).filter(|path| !path.is_empty())
     }
 
+    /// None unless it is the user's own process on this terminal.
+    pub fn owner(pid: i32, terminal: &Path) -> Option<Owner> {
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = size_of::<libc::proc_bsdinfo>() as c_int;
+        let read = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+        let device = terminal.metadata().ok()?.rdev() as u32;
+        let is_own = read == size && info.e_tdev == device && info.pbi_uid == unsafe { libc::getuid() };
+        let started = info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec;
+        is_own.then(|| Owner { started, folder: folder(pid) })
+    }
+
     /// Ends every process on a terminal, including background jobs.
     pub fn end_all(terminal: &Path) {
         let Ok(device) = terminal.metadata() else { return };
@@ -83,6 +103,10 @@ mod system {
     }
 
     pub fn folder(_: i32) -> Option<String> {
+        None
+    }
+
+    pub fn owner(_: i32, _: &Path) -> Option<super::Owner> {
         None
     }
 

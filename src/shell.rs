@@ -27,10 +27,14 @@ use rune::{Color, GridRow, Span, TextStyle, Waker};
 use crate::search::Finder;
 use crate::theme::{CursorShape, ScreenColors};
 use crate::files::Folders;
-use crate::{link, process, theme, url};
+use crate::process::{self, Owner};
+use crate::resume::Scanner;
+use crate::{link, theme, url};
 
 /// The reader stops here until the parser catches up, so fast output cannot fill memory.
 pub const MOST_WAITING: usize = 1 << 20;
+/// More reports than this between two looks can only be a program that misbehaves.
+const MOST_REPORTS: usize = 100;
 
 /// Bytes of old output that each terminal keeps, about 10,000 lines. Memory is used only as it fills up.
 const HISTORY: usize = 10_000_000;
@@ -103,6 +107,8 @@ pub struct News {
     /// A notification that a program asked the terminal to show.
     pub message: Option<String>,
     pub finished: Option<Finished>,
+    /// Every report about how to continue a program, not checked yet.
+    pub resume: Vec<String>,
     pub copied: Option<String>,
 }
 
@@ -177,6 +183,7 @@ impl Shared {
 
     fn parse(&self, wake: Waker) {
         let mut bytes = Vec::new();
+        let mut scanner = Scanner::default();
         loop {
             let mut waiting = self.waiting.lock().unwrap();
             while waiting.bytes.is_empty() && !waiting.ended && !waiting.closed {
@@ -194,6 +201,12 @@ impl Shared {
             drop(waiting);
             self.taken.notify_one();
             let had_news = *self.news.lock().unwrap() != News::default();
+            scanner.read(&bytes, |report| {
+                let resume = &mut self.news.lock().unwrap().resume;
+                if resume.len() < MOST_REPORTS {
+                    resume.push(report);
+                }
+            });
             self.screen.lock().unwrap().0.vt_write(&bytes);
             bytes.clear();
             let has_news = *self.news.lock().unwrap() != News::default();
@@ -838,6 +851,11 @@ impl Shell {
     /// The full command line of that program.
     pub fn running_command(&self) -> Option<Vec<String>> {
         process::arguments(self.program()?)
+    }
+
+    /// A process of the user's in this terminal.
+    pub fn owner(&self, process: i32) -> Option<Owner> {
+        process::owner(process, self.process.as_ref()?.terminal.as_ref()?)
     }
 
     /// Asks the running program to end.

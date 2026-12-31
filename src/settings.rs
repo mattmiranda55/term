@@ -658,6 +658,15 @@ fn general(term: &Term, k: &Kit) -> Vec<El> {
     if let Some(error) = &term.page.reports_error {
         commands.push(problem(k, "reports-error", error.clone()));
     }
+    if cfg!(target_os = "macos") {
+        let name = "Continue after a restart";
+        let toggle = switch(k, "continue", name, term.preferences.continues_programs, |term| {
+            term.preferences.continues_programs ^= true;
+            term.preferences.save();
+        });
+        let about = "Opens the session again in a tool that tells how, such as Pi. Applies to new terminals.";
+        alerts.push(line(k, name, about, toggle));
+    }
     if term.page.alerts_blocked && term.preferences.has_alerts() {
         let open = Button::new("Open System Settings").on_press(|_: &mut Term, _: &mut Tx| system::open_alert_settings());
         alerts.push(line(k, "Your system is blocking these", "Allow Term under Notifications.", open.build(k)));

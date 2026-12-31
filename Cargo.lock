@@ -570,6 +570,10 @@ name = "rune-alloc"
 version = "0.1.0"
 
 [[package]]
+name = "rune-base64"
+version = "0.1.0"
+
+[[package]]
 name = "rune-codecs"
 version = "0.1.0"
 dependencies = [
@@ -986,6 +990,10 @@ dependencies = [
  "rune-svg",
  "rune-text",
 ]
+
+[[package]]
+name = "rune-sha"
+version = "0.1.0"
 
 [[package]]
 name = "rune-shape"
@@ -1412,9 +1420,12 @@ dependencies = [
  "libghostty-vt",
  "portable-pty",
  "rune",
+ "rune-base64",
  "rune-kit-core",
  "rune-notify",
  "rune-objc",
+ "rune-rand",
+ "rune-sha",
  "rune-window",
 ]
 

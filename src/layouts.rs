@@ -48,7 +48,7 @@ impl Term {
             system::beep();
             return;
         }
-        let layout = SavedLayout { tab: self.save_tab(window.selected_tab().unwrap()), name };
+        let layout = SavedLayout { tab: self.save_tab(window.selected_tab().unwrap()).without_programs(), name };
         let index = self.layout_index(&layout.name);
         let layouts = &mut self.preferences.layouts;
         if index == layouts.len() { layouts.push(layout) } else { layouts[index] = layout }

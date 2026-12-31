@@ -15,7 +15,7 @@ fn target(host: &str) -> Target {
 }
 
 fn place(folder: &str) -> Node<Place> {
-    Node::Pane(Place { folder: Some(folder.to_string()), target: None })
+    Node::Pane(Place { folder: Some(folder.to_string()), target: None, program: None })
 }
 
 fn split(is_side_by_side: bool, fraction: f32, first: Node<Place>, second: Node<Place>) -> Node<Place> {
@@ -25,7 +25,7 @@ fn split(is_side_by_side: bool, fraction: f32, first: Node<Place>, second: Node<
 /// A window with a plain tab, and one with three terminals, one of them on another machine.
 fn window() -> SavedWindow {
     // The shells in these tests cannot tell their folder while they are connected.
-    let remote = Node::Pane(Place { folder: None, target: Some(target("db")) });
+    let remote = Node::Pane(Place { folder: None, target: Some(target("db")), program: None });
     let root = split(true, 0.25, place("/usr/bin"), split(false, 0.5, remote, place("/")));
     SavedWindow {
         tabs: vec![SavedTab { root: place("/usr/lib"), focused: 0 }, SavedTab { root, focused: 2 }],
