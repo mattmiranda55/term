@@ -6,3 +6,7 @@ target-dir = "build/rune"
 LIBGHOSTTY_VT_SYS_OPTIMIZE = "ReleaseFast"
 # Ghostty's build asks git for its own version, and must not find the tags of this repository.
 GIT_CEILING_DIRECTORIES = { value = "build", relative = true }
+
+# A new PC does not have Microsoft's C++ libraries, so Term brings what it needs of them.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

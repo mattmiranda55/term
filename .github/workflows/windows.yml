@@ -46,10 +46,38 @@ jobs:
           cache-on-failure: true
       - name: Build
         run: cargo build --release --locked
+      - name: Check that a new PC has everything Term needs
+        run: |
+          visual_studio="$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -property installationPath)"
+          dumpbin="$(find "$(cygpath "$visual_studio")/VC/Tools/MSVC" -path '*Hostx64/x64/dumpbin.exe' | head -1)"
+          libraries="$("$dumpbin" -nologo -dependents build/rune/release/term.exe)"
+          echo "$libraries"
+          ! grep -iE 'vcruntime|msvcp' <<< "$libraries"
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $compiler)) { choco install innosetup --yes --no-progress }
+          $version = (Select-String '^version = "(.*)"$' Cargo.toml).Matches[0].Groups[1].Value
+          & $compiler /Q "/DVersion=$version" installer\Term.iss
+          exit $LASTEXITCODE
+      - name: Install, open and uninstall Term
+        shell: pwsh
+        run: installer/test.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: picture-of-term-on-windows
+          path: build/term-windows.png
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: term-windows-x64
           path: build/rune/release/term.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: term-windows-setup
+          path: build/Term-Setup.exe
           if-no-files-found: error
 
   release:
@@ -67,6 +95,7 @@ jobs:
       - name: Add the Windows app to the release and publish it
         run: |
           gh run download "$GITHUB_RUN_ID" --name term-windows-x64
+          gh run download "$GITHUB_RUN_ID" --name term-windows-setup
           mv term.exe Term-Windows-x64.exe
-          gh release upload "$GITHUB_REF_NAME" Term-Windows-x64.exe --clobber
+          gh release upload "$GITHUB_REF_NAME" Term-Setup.exe Term-Windows-x64.exe --clobber
           gh release edit "$GITHUB_REF_NAME" --draft=false
