@@ -686,6 +686,9 @@ impl Term {
             }),
             Command::SelectAll => self.panes.get_mut(&pane).unwrap().select_all(),
             Command::Clear => self.panes.get_mut(&pane).unwrap().clear(),
+            Command::LargerText => self.resize_font(1.0),
+            Command::SmallerText => self.resize_font(-1.0),
+            Command::NormalText => self.reset_font_size(),
             Command::Minimize if is_overlay => {}
             Command::Minimize => tx.in_window(key, |tx| tx.minimize()),
             Command::PreviousTab => self.select(window.tabs[(index + count - 1) % count].id),

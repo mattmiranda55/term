@@ -113,3 +113,19 @@ fn settings_open_once_and_close_with_the_keyboard() {
     open_settings(&mut desk);
     assert_eq!(desk.runtime.shared_window_keys().len(), 2);
 }
+
+#[test]
+fn shortcuts_change_the_text_size() {
+    let mut desk = Desk::new();
+    let size = |desk: &Desk| desk.runtime.state.preferences.look.font_size;
+    desk.command('=', false);
+    desk.command('+', true);
+    assert_eq!(size(&desk), 15.0);
+    for _ in 0..3 {
+        desk.command('-', false);
+    }
+    assert_eq!(size(&desk), 12.0);
+    desk.command('0', false);
+    assert_eq!(size(&desk), 13.0);
+    assert_eq!(desk.typed(0), "");
+}

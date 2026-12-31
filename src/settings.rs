@@ -141,7 +141,11 @@ impl Term {
         self.page.picking = Some(part);
     }
 
-    fn resize_font(&mut self, change: f32) {
+    pub fn reset_font_size(&mut self) {
+        self.change_look(|look| look.font_size = Look::default().font_size);
+    }
+
+    pub fn resize_font(&mut self, change: f32) {
         self.change_look(|look| {
             look.font_size = (look.font_size + change).clamp(*FONT_SIZES.start(), *FONT_SIZES.end());
         });

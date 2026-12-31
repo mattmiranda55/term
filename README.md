@@ -34,6 +34,7 @@ scripts/build-icon.swift
 - Cmd+C, Cmd+V and Cmd+A copy, paste and select all. Pasting text that could run a command asks first. Cmd+Shift+K clears the screen.
 - Cmd+click opens web and mail links.
 - Cmd+T opens a tab and Cmd+N a window. Cmd+D splits to the right and Cmd+Shift+D below. Cmd+W closes the terminal that has the keyboard.
+- Cmd+plus and Cmd+minus change the text size everywhere, and Cmd+0 puts it back.
 - Cmd+Shift+[ and ] and Cmd+1 to 9 switch tabs. Cmd+Option and an arrow key moves between splits.
 - Drag a tab along the row, onto a terminal, or out of the window. Drag the grip at the top of a terminal to move only that one.
 - Closing the last window leaves the app running. Click the Dock icon to open one again.

@@ -16,6 +16,9 @@ pub enum Command {
     Paste,
     SelectAll,
     Clear,
+    LargerText,
+    SmallerText,
+    NormalText,
     Minimize,
     PreviousTab,
     NextTab,
@@ -54,6 +57,17 @@ pub fn find(event: &KeyEvent, base: Option<char>) -> Option<Command> {
         Key::Command(letter) => letter.to_ascii_lowercase(),
         _ => return None,
     };
+    // Shift can be held, because some keyboards need it for the plus sign.
+    let types = |wanted: [char; 2]| wanted.contains(&letter) || base.is_some_and(|base| wanted.contains(&base));
+    if types(['0', ')']) {
+        return Some(Command::NormalText);
+    }
+    if types(['-', '_']) {
+        return Some(Command::SmallerText);
+    }
+    if types(['=', '+']) {
+        return Some(Command::LargerText);
+    }
     if let Some(number @ '1'..='9') = base.or(Some(letter)) {
         return Some(Command::Tab(number as usize - '1' as usize));
     }
@@ -94,6 +108,10 @@ pub fn menu_items() -> Vec<MenuItem<Term>> {
         item("Shell", "Split Down", "cmd+shift+d", Command::Split(Direction::Down)),
         item("View", "Show or Hide Sidebar", "cmd+ctrl+s", Command::Sidebar),
         item("View", "Jump to...", "cmd+k", Command::Jump),
+        MenuItem::separator().menu("View"),
+        item("View", "Larger Text", "cmd+plus", Command::LargerText),
+        item("View", "Smaller Text", "cmd+-", Command::SmallerText),
+        item("View", "Normal Text Size", "cmd+0", Command::NormalText),
         item("Edit", "Clear", "cmd+shift+k", Command::Clear),
         item("Window", "Go to Waiting Session", overlay::WAITING_SHORTCUT, Command::Waiting),
         item("Window", "Show Previous Tab", "cmd+shift+[", Command::PreviousTab),
