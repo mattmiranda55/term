@@ -37,20 +37,26 @@ pub fn menu(has_waiting: bool) -> Vec<TrayItem> {
     ]
 }
 
-/// A rounded screen with a prompt in it. macOS picks the color from the alpha.
+/// The app icon in one color: a window with a prompt cut out of it, over a fainter one. The system picks the color.
 fn icon() -> TrayIcon {
     let mut pixels = Vec::new();
     for y in 0..SIZE {
         for x in 0..SIZE {
             let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
-            let edge = (rounded_box(x - 22.0, y - 22.0, (17.0, 13.5), 5.0) + 1.5).abs() - 1.5;
-            let marks = [((12.5, 17.0), (17.5, 21.5)), ((17.5, 21.5), (12.5, 26.0)), ((21.0, 27.0), (28.0, 27.0))];
-            let mark = marks.into_iter().map(|(from, to)| line(x, y, from, to) - 1.5).fold(edge, f32::min);
-            let alpha = (0.5 - mark).clamp(0.0, 1.0);
+            let front = rounded_box(x - 26.0, y - 16.5, (15.0, 11.5), 5.0);
+            let back = rounded_box(x - 18.0, y - 27.5, (15.0, 11.5), 5.0);
+            let marks = [((17.5, 12.0), (22.5, 16.5)), ((22.5, 16.5), (17.5, 21.0)), ((27.5, 21.0), (33.5, 21.0))];
+            let mark = marks.into_iter().map(|(from, to)| line(x, y, from, to) - 2.0).fold(f32::MAX, f32::min);
+            let alpha = cover(front.max(-mark)) + 0.5 * cover(back.max(3.0 - front));
             pixels.extend([255, 255, 255, (alpha * 255.0) as u8]);
         }
     }
-    TrayIcon::rgba(SIZE, SIZE, pixels)
+    TrayIcon::rgba(SIZE, SIZE, pixels).template(true)
+}
+
+/// How much of a pixel a shape covers, from the distance to its edge.
+fn cover(distance: f32) -> f32 {
+    (0.5 - distance).clamp(0.0, 1.0)
 }
 
 /// The distance to the edge of a box around the origin. Negative inside.
