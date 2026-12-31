@@ -193,7 +193,7 @@ final class Overlay: NSObject, NSWindowDelegate, TabHost {
 
     private func confirmClosing(_ tab: Tab) {
         Term.confirmClosing(tab.panes, in: panel) { [weak self] in
-            if tab.host === self { self?.detach(tab) }
+            if tab.host === self { tab.close() }
         }
     }
 

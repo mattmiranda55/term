@@ -42,7 +42,10 @@ final class PaneView: NSView {
         fatalError("init(coder:) is not supported")
     }
 
-    isolated deinit {
+    /// Ends the shell. Call after taking the pane out of its window.
+    func close() {
+        session.close()
+        status = nil
         Alerts.shared.remove(id)
     }
 

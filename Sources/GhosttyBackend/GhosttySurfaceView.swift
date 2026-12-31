@@ -8,7 +8,8 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
     var onExit: (() -> Void)?
     var onStatusChange: ((ProgramStatus?) -> Void)?
 
-    private(set) var surface: ghostty_surface_t!
+    /// Nil once closed. AppKit and SwiftUI can hold on to the view for longer.
+    private var surface: ghostty_surface_t?
     private var isFirstResponder = false
     private var hasFocus = false
     private var cursor = NSCursor.iBeam
@@ -51,11 +52,38 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
     }
 
     isolated deinit {
+        close()
+    }
+
+    func close() {
+        guard let surface else { return }
         NotificationCenter.default.removeObserver(self)
-        if let surface { ghostty_surface_free(surface) }
+        onTitleChange = nil
+        onExit = nil
+        onStatusChange = nil
+        self.surface = nil
+        let processes = processes(of: surface)
+        ghostty_surface_free(surface)
+        // libghostty only ends the shell, which can leave its background jobs running. This has to come second, because
+        // libghostty does not clean up after a shell that is already gone.
+        for pid in processes { kill(pid, SIGHUP) }
+    }
+
+    /// Every process on this terminal, including background jobs.
+    private func processes(of surface: ghostty_surface_t) -> [pid_t] {
+        let name = ghostty_surface_tty_name(surface)
+        defer { ghostty_string_free(name) }
+        var info = stat()
+        guard let path = name.ptr, stat(path, &info) == 0 else { return [] }
+        let type = UInt32(PROC_TTY_ONLY), device = UInt32(bitPattern: info.st_rdev)
+        let size = proc_listpids(type, device, nil, 0)
+        var pids = [pid_t](repeating: 0, count: Int(size) / MemoryLayout<pid_t>.size)
+        let used = proc_listpids(type, device, &pids, size)
+        return pids.prefix(Int(used) / MemoryLayout<pid_t>.size).filter { $0 > 0 }
     }
 
     var runningProgram: String? {
+        guard let surface else { return nil }
         let foreground = processInfo(pid_t(ghostty_surface_foreground_pid(surface)))
         // libghostty starts `login`, which starts the shell. Anything deeper was started from the shell.
         let isShell = processInfo(pid_t(foreground.pbsi_ppid)).pbsi_ppid == UInt32(getpid())
@@ -64,11 +92,12 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
     }
 
     var runningCommand: [String]? {
-        guard runningProgram != nil else { return nil }
+        guard let surface, runningProgram != nil else { return nil }
         return processArguments(pid_t(ghostty_surface_foreground_pid(surface)))
     }
 
     var workingDirectory: String? {
+        guard let surface else { return nil }
         var info = proc_vnodepathinfo()
         let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
         let pid = pid_t(ghostty_surface_foreground_pid(surface))
@@ -86,12 +115,14 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
     }
 
     func apply(_ settings: TerminalSettings) throws {
+        guard let surface else { return }
         let config = try makeGhosttyConfig(settings)
         defer { ghostty_config_free(config) }
         ghostty_surface_update_config(surface, config)
     }
 
     func sizeFittingCells(_ size: NSSize) -> NSSize {
+        guard let surface else { return size }
         let current = ghostty_surface_size(surface)
         let cell = convertFromBacking(
             NSSize(width: Int(current.cell_width_px), height: Int(current.cell_height_px)))
@@ -123,6 +154,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        guard let surface else { return }
         let center = NotificationCenter.default
         center.removeObserver(self)
         guard let window else {
@@ -155,31 +187,32 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
     }
 
     @objc private func updateFocus() {
+        guard let surface else { return }
         hasFocus = isFirstResponder && window?.isKeyWindow == true
         ghostty_surface_set_focus(surface, hasFocus)
     }
 
     @objc private func updateVisibility() {
+        guard let surface else { return }
         let isVisible = window!.occlusionState.contains(.visible) && !isHiddenOrHasHiddenAncestor
         ghostty_surface_set_occlusion(surface, isVisible)
     }
 
     @objc private func updateDisplay() {
         // A window that is off every screen has no display to sync to.
-        guard let screen = window!.screen else { return }
+        guard let surface, let screen = window!.screen else { return }
         let key = NSDeviceDescriptionKey("NSScreenNumber")
         ghostty_surface_set_display_id(surface, screen.deviceDescription[key] as! UInt32)
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        // AppKit resizes the view during super.init, before the surface exists.
-        if surface != nil { updateSize() }
+        updateSize()
     }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        guard let window else { return }
+        guard let surface, let window else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layer!.contentsScale = window.backingScaleFactor
@@ -189,6 +222,8 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
     }
 
     private func updateSize() {
+        // AppKit resizes the view during super.init, before the surface exists.
+        guard let surface else { return }
         let size = convertToBacking(bounds.size)
         ghostty_surface_set_size(surface, UInt32(size.width), UInt32(size.height))
     }
@@ -268,10 +303,12 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
     override func selectAll(_ sender: Any?) { runBinding("select_all") }
 
     private func runBinding(_ action: String) {
+        guard let surface else { return }
         _ = ghostty_surface_binding_action(surface, action, UInt(action.utf8.count))
     }
 
     func completePaste(_ text: String, request: UnsafeMutableRawPointer?, confirmed: Bool) {
+        guard let surface else { return }
         "text/plain".withCString { mime in
             text.withCString { data in
                 var content = ghostty_clipboard_content_s(mime: mime, data: data, len: text.utf8.count)
@@ -287,6 +324,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
     }
 
     func denyClipboardRequest(_ request: UnsafeMutableRawPointer?) {
+        guard let surface else { return }
         ghostty_surface_deny_clipboard_request(surface, request)
     }
 
@@ -328,11 +366,12 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
 
     override func mouseExited(with event: NSEvent) {
         // A drag keeps reporting positions from outside the view.
-        guard NSEvent.pressedMouseButtons == 0 else { return }
+        guard let surface, NSEvent.pressedMouseButtons == 0 else { return }
         ghostty_surface_mouse_pos(surface, -1, -1, ghosttyMods(event.modifierFlags))
     }
 
     override func scrollWheel(with event: NSEvent) {
+        guard let surface else { return }
         let precise = event.hasPreciseScrollingDeltas
         let speed = precise ? 2.0 : 1.0
         let mods = (precise ? 1 : 0) | (momentum(event.momentumPhase).rawValue << 1)
@@ -356,10 +395,12 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
     private func sendButton(
         _ event: NSEvent, _ state: ghostty_input_mouse_state_e, _ button: ghostty_input_mouse_button_e
     ) {
+        guard let surface else { return }
         _ = ghostty_surface_mouse_button(surface, state, button, ghosttyMods(event.modifierFlags))
     }
 
     private func sendPosition(_ event: NSEvent) {
+        guard let surface else { return }
         let point = convert(event.locationInWindow, from: nil)
         ghostty_surface_mouse_pos(surface, point.x, bounds.height - point.y, ghosttyMods(event.modifierFlags))
     }
@@ -423,6 +464,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
     }
 
     private func isBinding(_ event: NSEvent) -> Bool {
+        guard let surface else { return false }
         var key = keyInput(event, GHOSTTY_ACTION_PRESS, translated: event)
         var flags = ghostty_binding_flags_e(0)
         return event.characters!.withCString {
@@ -433,6 +475,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
 
     /// Applies libghostty's modifier rules, such as treating Option as Alt.
     private func translatedEvent(_ event: NSEvent) -> NSEvent {
+        guard let surface else { return event }
         let allowed = ghostty_surface_key_translation_mods(surface, ghosttyMods(event.modifierFlags)).rawValue
         var flags = event.modifierFlags
         for (flag, mod) in modifierPairs {
@@ -472,6 +515,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
         _ event: NSEvent, _ action: ghostty_input_action_e,
         translated: NSEvent, text: String?, composing: Bool = false
     ) {
+        guard let surface else { return }
         var key = keyInput(event, action, translated: translated)
         key.composing = composing
         guard let text, !isControlCharacter(text) else {
@@ -486,7 +530,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
 
     /// Sends text that no single key produced, such as input method or dictation results.
     func sendCommittedText(_ text: String) {
-        guard !isControlCharacter(text) else { return }
+        guard let surface, !isControlCharacter(text) else { return }
         var key = ghostty_input_key_s()
         key.action = GHOSTTY_ACTION_PRESS
         text.withCString {
@@ -512,6 +556,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
     }
 
     func syncMarkedText() {
+        guard let surface else { return }
         markedText.withCString {
             ghostty_surface_preedit(surface, $0, UInt(markedText.utf8.count))
         }
@@ -519,6 +564,7 @@ final class GhosttySurfaceView: NSView, TerminalSession, TerminalCommands {
 
     /// Where the input method should show its candidate window, in screen coordinates.
     func inputRect() -> NSRect {
+        guard let surface else { return .zero }
         var x = 0.0, y = 0.0, width = 0.0, height = 0.0
         ghostty_surface_ime_point(surface, &x, &y, &width, &height)
         let rect = NSRect(x: x, y: bounds.height - y, width: width, height: max(height, cellSize.height))

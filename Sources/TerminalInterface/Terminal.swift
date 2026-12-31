@@ -31,6 +31,8 @@ public protocol TerminalSession: AnyObject {
     func apply(_ settings: TerminalSettings) throws
     /// The view size closest to `size` that fits whole columns and rows.
     func sizeFittingCells(_ size: NSSize) -> NSSize
+    /// Ends the shell and what runs in it. Take the view out of its window first. The session does nothing afterwards.
+    func close()
 }
 
 /// What a program, such as Claude Code, says it is doing.

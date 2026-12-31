@@ -178,7 +178,7 @@ final class TerminalWindow: NSObject, NSWindowDelegate, TabHost {
         select(tab)
     }
 
-    /// Takes the tab out. Its shells end unless something else keeps the tab. Closes the window if it was the last one.
+    /// Takes the tab out. Its shells keep running. Closes the window if it was the last one.
     func detach(_ tab: Tab) {
         let index = tabs.firstIndex { $0 === tab }!
         tabs.remove(at: index)
@@ -254,7 +254,7 @@ final class TerminalWindow: NSObject, NSWindowDelegate, TabHost {
     }
 
     func confirmClosing(_ tab: Tab) {
-        Term.confirmClosing(tab.panes, in: window) { tab.window?.detach(tab) }
+        Term.confirmClosing(tab.panes, in: window) { tab.close() }
     }
 
     func windowDidExitFullScreen(_ notification: Notification) { content.layoutTopRow() }
@@ -277,8 +277,9 @@ final class TerminalWindow: NSObject, NSWindowDelegate, TabHost {
         listTimer?.invalidate()
         // AppKit is still using the window until this returns.
         DispatchQueue.main.async { [self] in
-            // A shell ends when its view is released, and AppKit can hold on to a closed window.
+            // AppKit can hold on to a closed window.
             window.contentView = nil
+            for pane in panes { pane.close() }
             owner.remove(self)
         }
     }

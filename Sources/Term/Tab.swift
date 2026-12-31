@@ -10,7 +10,7 @@ enum Direction: Int {
 protocol TabHost: AnyObject {
     var list: SessionList { get }
     func tabChanged(_ tab: Tab)
-    /// Takes the tab out. Its shells end unless something else keeps the tab.
+    /// Takes the tab out. Its shells keep running.
     func detach(_ tab: Tab)
     func focusTerminal()
     /// Call before moving the focused terminal, or it can go on acting as if it had the keyboard.
@@ -75,14 +75,21 @@ final class Tab {
         }
     }
 
+    /// Ends every shell in the tab.
+    func close() {
+        host?.detach(self)
+        for pane in panes { pane.close() }
+    }
+
     /// Ends the shell in `pane`, and closes the tab when it was the last one.
     func close(_ pane: PaneView) {
         guard panes.count > 1 else {
-            host?.detach(self)
+            close()
             return
         }
         host?.releaseKeyboard()
         detach(pane)
+        pane.close()
         host?.tabChanged(self)
         host?.focusTerminal()
     }

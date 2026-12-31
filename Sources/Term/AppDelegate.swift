@@ -82,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationWillTerminate(_ notification: Notification) {
         overlay.putWindowsBack()
+        for session in windows.sessions + overlay.sessions { session.close() }
         Alerts.shared.removeAll()
     }
 

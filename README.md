@@ -22,7 +22,7 @@ A personal macOS terminal with normal windows, plus an overlay that opens on top
 - The sidebar groups logins that share a server address into one machine.
 - The sidebar starts closed. Sessions move to the machine they are on, including when `ssh` was typed by hand.
 - Connecting types `ssh` into a new local shell, so you are back at a local prompt when the connection ends.
-- Closing a window, tab or split ends its shell. Hiding the overlay does not, and Cmd+W only hides it when one tab is left.
+- Closing a window, tab or split ends its shell and everything running in it, including background jobs. Hiding the overlay does not, and Cmd+W only hides it when one tab is left.
 - Start at login is a setting, off by default. Started that way, Term opens no window.
 - The default look is plain gray with white text. Settings has 8 themes, custom background, text and cursor colors, the font and its size, and the cursor shape. The colors around the terminal are worked out from the theme.
 - Only the overlay is translucent. It has an opacity slider, blurs what is behind it, and stays on top when unfocused. Windows are solid.
