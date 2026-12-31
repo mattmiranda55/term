@@ -66,3 +66,13 @@ scripts/build-ghostty.sh
 scripts/build-app.sh
 open build/Term.app
 ```
+
+## Opening a downloaded copy
+
+Term is not signed with an Apple developer certificate or checked by Apple, so macOS blocks a downloaded copy the first time you open it. To open it anyway:
+
+1. Try to open Term, then close the warning.
+2. Go to System Settings > Privacy & Security, scroll down and click Open Anyway.
+3. Confirm with your password.
+
+A copy you build yourself opens without the warning.
