@@ -135,7 +135,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private func show(_ pane: PaneView) {
-        if pane.tab?.window == nil { overlay.show(pane) } else { windows.show(pane) }
+        if pane.tab?.window == nil {
+            overlay.show(pane)
+        } else {
+            windows.show(pane)
+            // It stays on top, so it could cover the terminal.
+            overlay.close()
+        }
     }
 
     private var waiting: [SessionItem] { (overlay.items + windows.items).waiting }

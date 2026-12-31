@@ -14,7 +14,7 @@ A personal macOS terminal with normal windows, plus an overlay that opens on top
 - Sessions are named after their folder. The dot is green at a prompt, yellow while a program runs, and pink on another machine.
 - Claude Code tells Term whether it is working, needs you, or is done, through the program status messages (OSC 7501) that Ghostty reads but does not pass on without our patch. Nothing is installed in Claude Code, and any other program that sends them works too.
 - When a program needs you, its session says so and shows what it is asking. If you are not looking at that terminal, you also get a Mac notification, and clicking it takes you there. An alert when it finishes is off by default.
-- Cmd+Shift+` works in every app and goes to the session that most needs you: waiting for you first, then stopped with an error, then done. Press it again for the next one. It opens the overlay without leaving the app you are in, but a session in a window brings Term to the front.
+- Cmd+Shift+` works in every app and goes to the session that most needs you: waiting for you first, then stopped with an error, then done. Press it again for the next one. It opens the overlay without leaving the app you are in, but a session in a window brings Term to the front and hides the overlay.
 - Cmd+K jumps to any session in any window, or connects to a machine. Sessions that need you are listed first. Cmd+Shift+K clears the terminal.
 - The overlay has its own tabs but no splits. A button turns the selected tab into a window with its shell still running.
 - A tab can be split into terminals side by side or stacked. Tabs and splits can be dragged into each other and between windows. Unfocused splits are dimmed.

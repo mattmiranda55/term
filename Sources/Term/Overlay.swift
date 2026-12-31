@@ -90,6 +90,7 @@ final class Overlay: NSObject, NSWindowDelegate, TabHost {
     }
 
     func close() {
+        guard isOpen else { return }
         isOpen = false
         panel.ignoresMouseEvents = true
         content.reveal(false, from: hiddenPart(on: panel.screen ?? NSScreen.main!))
