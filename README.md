@@ -18,7 +18,8 @@
 - **Overlay:** Cmd+` drops a terminal over the app you are in, and hides it again.
 - **Splits you can drag:** drop a tab onto a terminal to put them side by side, or out of the window to give it its own.
 - **Machines:** the sidebar groups sessions by the machine they are on, and connects to the hosts in `~/.ssh/config`. Give a machine a color, such as red for production, and its terminals are tinted with it.
-- **AI tools:** see which ones are working and which ones need you, and get an alert when you are looking elsewhere.
+- **AI tools:** see which ones are working and which ones need you, and get an alert when you are looking elsewhere. After a restart, Term opens the session again in tools that support it.
+- **Long commands:** get an alert when a command that took a while finishes or fails in a terminal you are not looking at.
 - **Layouts:** save a tab with its splits, folders and ssh connections, and open it again with a shortcut.
 - **Quiet when idle:** nothing is drawn until something changes.
 
@@ -50,6 +51,7 @@ Cmd+K finds a session, a layout or a machine by name.
 | Cmd+D, Cmd+Shift+D | Split to the right, split below |
 | Cmd+Option+arrow | Move between splits |
 | Cmd+Shift+[ and ], Cmd+1 to 9 | Switch tabs |
+| Cmd+Shift+O | Move the tab to the overlay. Splits become separate tabs |
 | Cmd+W | Close the terminal that has the keyboard |
 | Cmd+R | Connect to the last machine again |
 | Cmd+Shift+S | Save the tab as a layout |
@@ -63,16 +65,21 @@ Cmd+K finds a session, a layout or a machine by name.
 
 ## Download
 
-Each version on the [Releases page](https://github.com/mattmiranda55/term/releases) has both downloads:
+Each version on the [Releases page](https://github.com/mattmiranda55/term/releases) has these downloads:
 
 - `Term-macOS-arm64.zip` for a Mac with Apple silicon.
-- `Term-Windows-x64.exe` for Windows. It has not been used on a PC yet.
+- `Term-Setup.exe` for Windows 10 or 11. It installs Term for you alone, without an admin password.
+- `Term-Windows-x64.exe`, the same app without the installer.
 
 On a Mac, Term is not signed with an Apple developer certificate or checked by Apple, so macOS blocks a downloaded copy the first time you open it. To open it anyway:
 
 1. Try to open Term, then close the warning.
 2. Go to System Settings > Privacy & Security, scroll down and click Open Anyway.
 3. Confirm with your password.
+
+Term then asks whether to move itself to Applications. It asks only once.
+
+Windows does not know Term either, and can show "Windows protected your PC". Click More info, then Run anyway.
 
 A copy you build yourself opens without the warning.
 
@@ -86,7 +93,9 @@ A copy you build yourself opens without the warning.
 - Right-click a machine in the sidebar to give it a color.
 - Pasting text that could run a command asks first.
 - Each terminal keeps about 10,000 lines of history.
-- After you quit, the next start opens the same windows, tabs and splits in the same folders, and connects ssh again. Programs do not start again, and old output is gone.
+- After you quit, the next start opens the same windows, tabs and splits in the same folders, and connects ssh again. Old output is gone, and programs do not start again, except for the ones in the next point.
+- An AI tool that tells Term how to continue its session opens that session again after a restart. Pi does this since version 1.7. Claude Code, Codex, OpenCode and Gemini CLI do not yet. Turn it off in Settings under General. This works only on macOS for now, and not over ssh.
+- Alerts for long commands are off until you turn them on in Settings under General. They are for commands that ran longer than 30 seconds. zsh and bash 4.4 or newer need a few lines in their setup file, and Term shows you the file and asks before it adds or removes them. fish needs nothing. The bash that comes with macOS is too old.
 - Closing the last window leaves the app running. Click the Dock icon to open one again.
 
 ## Build for macOS
@@ -103,13 +112,15 @@ open build/Term.app
 
 ## Build for Windows
 
-GitHub Actions also builds `term.exe` after every push, for trying a change before a release. Open the newest run on the [Windows page](https://github.com/mattmiranda55/term/actions/workflows/windows.yml) and download `term-windows-x64` at the bottom. GitHub asks you to sign in first, and keeps each download for 90 days.
+GitHub Actions also builds `term.exe` and the installer after every push, for trying a change before a release. Open the newest run on the [Windows page](https://github.com/mattmiranda55/term/actions/workflows/windows.yml) and download `term-windows-setup` or `term-windows-x64` at the bottom. GitHub asks you to sign in first, and keeps each download for 90 days.
 
 To build it yourself, install [rustup](https://rustup.rs), the Visual Studio C++ build tools, Zig 0.17 and Git, then run this in Git Bash:
 
 ```bash
 scripts/get-rune.sh && cargo build --release
 ```
+
+The installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php) from `installer/Term.iss`. After each build, GitHub Actions installs Term, opens it, takes a picture of the screen, installs over it and uninstalls it (`installer/test.ps1`).
 
 Term starts Command Prompt unless you pick another shell, such as Git Bash or PowerShell, in Settings under General.
 
@@ -119,6 +130,8 @@ The Windows version compiles, but it has not been used on a PC yet. These are mi
 
 - "Make room".
 - Opening files with a click.
+- Continuing AI sessions after a restart.
+- Alerts for long commands in Command Prompt and PowerShell.
 - Reading which folder a shell is in. New tabs, splits, layouts and reopened windows all start in the start folder from the settings.
 - Reading which program a shell is running. Term does not notice an ssh connection that you type yourself, does not ask before closing a running program, and loses track of AI tools. Reconnect types its command right away, even while ssh is still open.
 
@@ -132,6 +145,8 @@ The Windows version compiles, but it has not been used on a PC yet. These are mi
 - Closing a window, tab or split ends its shell and everything running in it. Hiding the overlay does not.
 - AI tools tell Term whether they are working, need you or are done through the program status messages (OSC 7501), an open standard. Claude Code, Codex, Copilot CLI, OpenCode, Pi, Crush, Goose, Qwen Code and OpenClaw send them. There is nothing to install in them, and nothing in Term is made for only one of them.
 - Programs that send no status can still send a notification (OSC 9 or OSC 777) or ring the bell. Both mark the terminal until you look at it, and a notification also becomes an alert. Gemini CLI sends notifications once `general.enableNotifications` is on in its settings. Neither one says whether the program needs you or is done, so Term does not guess. They are ignored from a program that sends a status.
+- Programs tell Term how to continue them through the Program Resume Protocol (OSC 7577), also an open standard. Term only believes a program that runs in that terminal and knows its secret token. The command goes to the program without passing through the shell, so nothing in it can run as something else.
+- Shells report their commands through OSC 133, which other terminals use too.
 - The app is signed ad hoc, never with a certificate.
 
 ## Release
@@ -142,7 +157,7 @@ Set the new version in `Cargo.toml` and `Info.plist`, run `cargo check` so that 
 scripts/release.sh
 ```
 
-It builds the Mac app here and puts it in a draft release. GitHub Actions then builds the Windows app, adds it to the same release and publishes it.
+It builds the Mac app here and puts it in a draft release. GitHub Actions then builds the Windows app and its installer, adds them to the same release and publishes it.
 
 ## Tests
 

@@ -658,6 +658,10 @@ fn general(term: &Term, k: &Kit) -> Vec<El> {
     if let Some(error) = &term.page.reports_error {
         commands.push(problem(k, "reports-error", error.clone()));
     }
+    if term.page.alerts_blocked && term.preferences.has_alerts() {
+        let open = Button::new("Open System Settings").on_press(|_: &mut Term, _: &mut Tx| system::open_alert_settings());
+        alerts.push(line(k, "Your system is blocking these", "Allow Term under Notifications.", open.build(k)));
+    }
     if cfg!(target_os = "macos") {
         let name = "Continue after a restart";
         let toggle = switch(k, "continue", name, term.preferences.continues_programs, |term| {
@@ -666,10 +670,6 @@ fn general(term: &Term, k: &Kit) -> Vec<El> {
         });
         let about = "Opens the session again in a tool that tells how, such as Pi. Applies to new terminals.";
         alerts.push(line(k, name, about, toggle));
-    }
-    if term.page.alerts_blocked && term.preferences.has_alerts() {
-        let open = Button::new("Open System Settings").on_press(|_: &mut Term, _: &mut Tx| system::open_alert_settings());
-        alerts.push(line(k, "Your system is blocking these", "Allow Term under Notifications.", open.build(k)));
     }
     let login = switch(k, "login", "Start at login", starts_at_login(term.page.login), Term::toggle_login);
     let about = "Term starts in the background, so the overlay shortcut works right away.";

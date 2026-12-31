@@ -175,4 +175,7 @@ fn zsh_reports_its_commands() {
     shell.text("sleep 0.1\r");
     let finished = next_finished(&mut shell);
     assert_eq!((finished.command.as_str(), finished.has_failed), ("sleep 0.1", false));
+    // It can still write to its home folder until then.
+    shell.text("exit\r");
+    super::wait_until(&mut shell, Shell::has_ended);
 }
