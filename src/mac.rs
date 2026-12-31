@@ -1,6 +1,8 @@
-//! The screens and the windows of other apps, on macOS.
+//! The screens, the windows of other apps and where Term is, on macOS.
 
-use std::ffi::c_void;
+use std::ffi::{CStr, CString, c_void};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
 use std::ptr;
 
 use rune::{AppHandle, WindowHandle};
@@ -263,4 +265,67 @@ impl Desktop for OtherApps {
     fn usable_areas(&self) -> Vec<Rect> {
         screens().into_iter().map(|screen| screen.usable).collect()
     }
+}
+
+// Where the app is, for moving it to Applications.
+
+/// Where macOS found an app that it runs from a hidden place. None when it runs from where it is.
+pub fn original_place(app: &Path) -> Option<PathBuf> {
+    use rune_objc::foundation::NSURL;
+    type IsMoved = unsafe extern "C" fn(*const c_void, *mut bool, *mut *const c_void) -> u8;
+    type Original = unsafe extern "C" fn(*const c_void, *mut *const c_void) -> *mut NSURL;
+    // Not in Apple's headers, although apps have used them since macOS 10.12, so they are looked up.
+    let find = |name: &CStr| unsafe {
+        let security = libc::dlopen(c"/System/Library/Frameworks/Security.framework/Security".as_ptr(), libc::RTLD_LAZY);
+        let found = if security.is_null() { ptr::null_mut() } else { libc::dlsym(security, name.as_ptr()) };
+        (!found.is_null()).then_some(found)
+    };
+    let is_moved = find(c"SecTranslocateIsTranslocatedURL")?;
+    let original = find(c"SecTranslocateCreateOriginalPathForURL")?;
+    let url = NSURL::file_url_with_path(&rune_objc::NSString::from_str(app.to_str()?))?;
+    let url = url.as_objc_ptr().cast::<c_void>();
+    // SAFETY: both take a CFURL, which NSURL can stand in for. The second one returns a URL that the caller owns.
+    unsafe {
+        let (is_moved, original) = (std::mem::transmute::<*mut c_void, IsMoved>(is_moved), std::mem::transmute::<*mut c_void, Original>(original));
+        let mut answer = false;
+        if is_moved(url, &mut answer, ptr::null_mut()) == 0 || !answer {
+            return None;
+        }
+        let original = Retained::from_retained(original(url, ptr::null_mut()))?;
+        let path: *const rune_objc::runtime::AnyObject = msg_send![original.as_objc_ptr(), path];
+        Some(rune_objc::NSString::retain_ptr(path)?.to_string_utf8().into())
+    }
+}
+
+pub fn has_attribute(file: &Path, name: &str) -> bool {
+    let (Ok(file), Ok(name)) = (CString::new(file.as_os_str().as_bytes()), CString::new(name)) else { return false };
+    // SAFETY: with no buffer, this only returns the size.
+    unsafe { libc::getxattr(file.as_ptr(), name.as_ptr(), ptr::null_mut(), 0, 0, 0) >= 0 }
+}
+
+pub fn can_write(folder: &Path) -> bool {
+    let Ok(folder) = CString::new(folder.as_os_str().as_bytes()) else { return false };
+    // SAFETY: only reads the path.
+    unsafe { libc::access(folder.as_ptr(), libc::W_OK) == 0 }
+}
+
+/// Whether Term is running more than once.
+pub fn has_other_copies() -> bool {
+    let id = rune_objc::NSString::from_str("com.mattmiranda55.term");
+    NSRunningApplication::with_bundle_identifier(&id).to_vec().len() > 1
+}
+
+pub fn trash(file: &Path) -> std::io::Result<()> {
+    use rune_objc::foundation::NSURL;
+    use rune_objc::runtime::{AnyObject, BOOL};
+    let url = file.to_str().and_then(|file| NSURL::file_url_with_path(&rune_objc::NSString::from_str(file)));
+    let url = url.ok_or(std::io::ErrorKind::InvalidInput)?;
+    // SAFETY: both results are optional.
+    let is_done: BOOL = unsafe {
+        let files: *mut AnyObject = msg_send![rune_objc::class!(NSFileManager), defaultManager];
+        let nothing = ptr::null_mut::<*mut AnyObject>();
+        msg_send![files, trashItemAtURL: url.as_objc_ptr(), resultingItemURL: nothing, error: nothing]
+    };
+    let place = file.parent().unwrap_or(file).display();
+    if rune_objc::runtime::from_objc_bool(is_done) { Ok(()) } else { Err(std::io::Error::other(format!("macOS did not let Term change {place}."))) }
 }

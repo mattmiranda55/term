@@ -20,6 +20,8 @@ mod files;
 mod input;
 mod layouts;
 mod machines;
+#[cfg(target_os = "macos")]
+mod move_app;
 mod overlay;
 mod reconnect;
 mod reports;

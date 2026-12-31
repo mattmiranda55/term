@@ -23,14 +23,30 @@ pub fn is_offscreen() -> bool {
 
 /// Asks before doing something that cannot be undone. Returns whether the user picked `action`.
 pub fn confirm(question: &str, detail: &str, action: &str) -> bool {
+    ask(question, detail, action, "Cancel")
+}
+
+/// Returns whether the user picked `action` and not `other`.
+pub fn ask(question: &str, detail: &str, action: &str, other: &str) -> bool {
     #[cfg(test)]
-    return tests::answer(question, detail, action);
+    {
+        let _ = other;
+        tests::answer(question, detail, action)
+    }
     #[cfg(not(test))]
     {
         use rune::{MessageButton, MessageDialog};
         let dialog = MessageDialog::warning(question).detail(detail);
-        let buttons = [MessageButton::default_action(action), MessageButton::cancel("Cancel")];
+        let buttons = [MessageButton::default_action(action), MessageButton::cancel(other)];
         dialog.buttons(buttons).show() == Some(0)
+    }
+}
+
+/// Shows why something did not work.
+#[cfg(target_os = "macos")]
+pub fn tell(what: &str, why: &str) {
+    if !is_offscreen() {
+        rune::MessageDialog::warning(what).detail(why).show();
     }
 }
 

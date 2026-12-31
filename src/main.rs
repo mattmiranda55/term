@@ -17,6 +17,8 @@ mod link;
 mod mac;
 mod machines;
 mod make_room;
+#[cfg(target_os = "macos")]
+mod move_app;
 mod overlay;
 mod pane;
 mod preferences;
@@ -48,13 +50,20 @@ fn main() {
     alerts::listen(app.handle());
     let handle = app.handle();
     // Runs once the system has told how the app was started.
-    app.handle().update(move |term, _| {
+    app.handle().update(move |term, tx| {
+        let is_login = rune::login_item::launched_at_login();
+        #[cfg(target_os = "macos")]
+        if !is_login && move_app::offer(term) {
+            return tx.request_quit();
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = tx;
         if !system::is_offscreen() {
             system::watch_apps(handle.clone());
             term.tray = Some(tray::new(handle));
         }
         term.recover_windows();
-        if !rune::login_item::launched_at_login() {
+        if !is_login {
             term.restore_windows();
         }
     });

@@ -48,6 +48,8 @@ pub struct Preferences {
     pub alerts_for_commands: bool,
     /// Whether programs that told how are continued after a restart.
     pub continues_programs: bool,
+    /// Off once the user did not want Term in Applications.
+    pub offers_to_move: bool,
     /// The program of new terminals. None for the system's.
     pub shell: Option<String>,
     /// None for home.
@@ -120,6 +122,7 @@ impl Preferences {
             alerts_for_messages: store.get("alertsForMessages").unwrap_or(true),
             alerts_for_commands: store.get("alertsForCommands").unwrap_or(false),
             continues_programs: store.get("continuesPrograms").unwrap_or(true),
+            offers_to_move: store.get("offersToMove").unwrap_or(true),
             shell: store.get("shell"),
             start_folder: store.get("startFolder"),
             editor: Editor::ALL
@@ -178,6 +181,7 @@ impl Preferences {
             alerts_for_messages,
             alerts_for_commands,
             continues_programs,
+            offers_to_move,
             shell,
             start_folder,
             editor,
@@ -219,6 +223,7 @@ impl Preferences {
         put(store, "alertsForMessages", Some(*alerts_for_messages))?;
         put(store, "alertsForCommands", Some(*alerts_for_commands))?;
         put(store, "continuesPrograms", Some(*continues_programs))?;
+        put(store, "offersToMove", Some(*offers_to_move))?;
         put(store, "shell", shell.clone())?;
         put(store, "startFolder", start_folder.clone())?;
         put(store, "editor", Some(editor.id().to_string()))?;
