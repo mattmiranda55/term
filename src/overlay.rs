@@ -89,8 +89,7 @@ impl Term {
     pub fn show_overlay(&mut self, tx: &mut Tx) {
         if !self.is_overlay_open {
             if self.overlay.tabs.is_empty() {
-                let tab = self.make_tab();
-                self.overlay.insert(tab, 0);
+                self.fill_overlay();
             }
             self.open_overlay();
         }

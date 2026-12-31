@@ -17,7 +17,8 @@ use crate::machines::{Connection, Machines};
 use crate::make_room::MakeRoom;
 use crate::overlay::{self, Place, Resizing, Reveal};
 use crate::pane::{self, Pane, Start};
-use crate::preferences::Preferences;
+use crate::preferences::{self, Preferences};
+use crate::saved::{Place as SavedPlace, SavedTab, SavedWindow};
 use crate::settings;
 use crate::shell::Style;
 use crate::sidebar::{self, Editor};
@@ -68,6 +69,9 @@ pub struct Term {
     option_is_alt: bool,
     /// The tab that was selected when a drag of it began, while another one shows in its window.
     pub stepped_aside: Option<TabId>,
+    /// The windows from the last time that have not been opened again yet.
+    pub unopened: Vec<SavedWindow>,
+    pub unopened_overlay: Option<SavedWindow>,
     /// What the find bar last looked for.
     pub last_find: String,
     next_id: u64,
@@ -85,6 +89,8 @@ impl Term {
             app,
             style: pane::style(&preferences.look, &colors),
             colors,
+            unopened: preferences.open_windows.clone(),
+            unopened_overlay: preferences.overlay_tabs.clone(),
             preferences,
             page: settings::Page::default(),
             is_settings_open: false,
@@ -160,11 +166,16 @@ impl Term {
     }
 
     fn start_tab(&mut self, start: Start) -> Tab {
-        let (tab, pane) = (self.id(), self.id());
+        let (tab, pane) = (self.id(), self.start_pane(start));
+        Tab::new(tab, pane)
+    }
+
+    fn start_pane(&mut self, start: Start) -> PaneId {
+        let pane = self.id();
         let app = self.app.clone();
         let wake = Arc::new(move || app.wake());
         self.panes.insert(pane, Pane::new(wake, self.style, self.option_is_alt, start));
-        Tab::new(tab, pane)
+        pane
     }
 
     /// Does something after a while, even when no window is open.
@@ -193,16 +204,22 @@ impl Term {
 
     /// The position is the top left corner, in points.
     pub fn open_window(&mut self, tab: Tab, position: Option<(f64, f64)>, size: Option<(f32, f32)>) {
+        let last = self.preferences.placement();
+        self.open_window_at(tab, size.unwrap_or(window::SIZE), |spec| match (position, last) {
+            (Some(position), _) => spec.logical_position(position),
+            (None, Some(last)) => spec.window_placement(last),
+            (None, None) => spec.centered(),
+        });
+    }
+
+    fn open_window_at(
+        &mut self,
+        tab: Tab,
+        (width, height): (f32, f32),
+        place: impl FnOnce(SharedWindowSpec<Term>) -> SharedWindowSpec<Term>,
+    ) {
         let key = format!("window-{}", self.id());
-        let (width, height) = size.unwrap_or(window::SIZE);
-        let spec = window_spec(&key, (width, height));
-        let spec = match position {
-            Some(position) => spec.logical_position(position),
-            None => match self.preferences.placement() {
-                Some(placement) => spec.window_placement(placement),
-                None => spec.centered(),
-            },
-        };
+        let spec = place(window_spec(&key, (width, height)));
         let handle = self.app.open_shared_window(spec);
         // The first layout corrects these. Without them, the first picture of the window would be empty.
         let area = Rect::new(0.0, window::TITLE_BAR, width, height - window::TITLE_BAR);
@@ -212,6 +229,98 @@ impl Term {
         window.tabs.push(tab);
         self.windows.push(window);
         self.settle();
+    }
+
+    // Opening again what was open
+
+    fn save_tab(&self, tab: &Tab) -> SavedTab {
+        let place = |pane: &PaneId| {
+            let pane = &self.panes[pane];
+            SavedPlace { folder: pane.folder(), target: pane.session.target.clone() }
+        };
+        let focused = tab.panes().iter().position(|pane| *pane == tab.focused).unwrap();
+        SavedTab { root: tab.root.map(&mut |pane| place(pane)), focused }
+    }
+
+    /// Starts new shells in the same places. Programs that were running in them do not start again.
+    fn restore_tab(&mut self, saved: &SavedTab) -> Tab {
+        let root = saved.root.map(&mut |place| {
+            let connection = place.target.as_ref().and_then(|target| self.machines.connection(target));
+            self.start_pane(Start { folder: place.folder.clone(), connection })
+        });
+        let mut tab = Tab { id: self.id(), root, focused: 0 };
+        let panes = tab.panes();
+        tab.focused = panes[saved.focused.min(panes.len() - 1)];
+        tab
+    }
+
+    fn save_window(&self, window: &Window) -> SavedWindow {
+        let place = window.handle.as_ref().and_then(WindowHandle::placement);
+        SavedWindow {
+            tabs: window.tabs.iter().map(|tab| self.save_tab(tab)).collect(),
+            selected: window.selected_index(),
+            has_sidebar: window.has_sidebar,
+            // A full screen would come back as a window of that size.
+            frame: place.filter(|place| !place.full_screen).map(|place| preferences::frame(&place)),
+        }
+    }
+
+    /// Saves what is open, when that changed.
+    pub fn remember_windows(&mut self) {
+        let mut open: Vec<&Window> = self.windows.iter().collect();
+        // The last one to open again ends up in front.
+        open.sort_by_key(|window| window.is_focused);
+        let open: Vec<SavedWindow> = open.into_iter().map(|window| self.save_window(window)).collect();
+        let windows: Vec<SavedWindow> = self.unopened.iter().cloned().chain(open).collect();
+        let overlay = (!self.overlay.tabs.is_empty()).then(|| self.save_window(&self.overlay));
+        let overlay = self.unopened_overlay.clone().or(overlay);
+        if windows != self.preferences.open_windows || overlay != self.preferences.overlay_tabs {
+            (self.preferences.open_windows, self.preferences.overlay_tabs) = (windows, overlay);
+            self.preferences.save();
+        }
+    }
+
+    /// Opens the windows from the last time, or a new one when there were none.
+    pub fn restore_windows(&mut self) {
+        let saved = std::mem::take(&mut self.unopened);
+        for window in &saved {
+            let mut tabs: Vec<Tab> = window.tabs.iter().map(|tab| self.restore_tab(tab)).collect();
+            if tabs.is_empty() {
+                continue;
+            }
+            let selected = tabs[window.selected.min(tabs.len() - 1)].id;
+            let first = tabs.remove(0);
+            match window.frame {
+                Some(frame) => {
+                    let place = preferences::placement(frame);
+                    let (width, height) = place.content_size;
+                    let size = ((f64::from(width) / place.scale) as f32, (f64::from(height) / place.scale) as f32);
+                    self.open_window_at(first, size, |spec| spec.window_placement(place));
+                }
+                None => self.open_window(first, None, None),
+            }
+            let opened = self.windows.last_mut().unwrap();
+            opened.tabs.extend(tabs);
+            opened.selected = selected;
+            opened.has_sidebar = window.has_sidebar;
+        }
+        if self.windows.is_empty() {
+            self.new_window();
+        }
+        self.settle();
+        self.follow_connection();
+    }
+
+    /// Gives the overlay its tabs from the last time, or a new one.
+    pub fn fill_overlay(&mut self) {
+        let Some(saved) = self.unopened_overlay.take().filter(|saved| !saved.tabs.is_empty()) else {
+            let tab = self.make_tab();
+            self.overlay.insert(tab, 0);
+            return;
+        };
+        self.overlay.tabs = saved.tabs.iter().map(|tab| self.restore_tab(tab)).collect();
+        self.overlay.selected = self.overlay.tabs[saved.selected.min(saved.tabs.len() - 1)].id;
+        self.follow_connection();
     }
 
     /// Shows the look that is in the preferences.
@@ -314,6 +423,8 @@ impl Term {
     fn end_pane(&mut self, pane: PaneId) {
         self.panes.remove(&pane);
         self.alerts.remove(pane);
+        self.refresh_after(REFRESH);
+        self.app.wake();
     }
 
     /// Ends one shell, and closes its tab when it was the last one there.
@@ -564,6 +675,10 @@ impl Term {
                     pane.skip_changes();
                 }
                 changed |= self.refresh_sessions();
+                // While quitting, the windows close one by one.
+                if !rune::quitting() {
+                    self.remember_windows();
+                }
             } else {
                 tx.wake_after(left);
             }
@@ -961,13 +1076,14 @@ pub fn app() -> App<Term> {
         })
         .on_reopen(|term, _, _| {
             if term.windows.is_empty() {
-                term.new_window();
+                term.restore_windows();
             }
             // With a window open, Rune brings back one that is hidden or minimized.
             term.windows.is_empty()
         })
         .on_quit_request(Term::quit_request)
         .on_quit(|term, _| {
+            term.remember_windows();
             term.alerts.remove_all();
             term.make_room.close();
             term.after_making_room();

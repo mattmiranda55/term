@@ -16,6 +16,7 @@ mod overlay;
 mod pane;
 mod preferences;
 mod process;
+mod saved;
 mod search;
 mod session;
 mod settings;
@@ -44,7 +45,7 @@ fn main() {
         }
         term.recover_windows();
         if !rune::login_item::launched_at_login() {
-            term.new_window();
+            term.restore_windows();
         }
     });
     app.run();

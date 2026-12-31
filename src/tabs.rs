@@ -62,19 +62,20 @@ impl Direction {
 const DIVIDER: f32 = 1.0;
 const SMALLEST_PANE: (f32, f32) = (100.0, 60.0);
 
-#[derive(Debug)]
-enum Node {
-    Pane(PaneId),
-    Split(Box<Split>),
+/// `T` is a running terminal, or what to start in its place.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Node<T> {
+    Pane(T),
+    Split(Box<Split<T>>),
 }
 
 /// Two parts with a divider between them. `first` is on the left or on top.
-#[derive(Debug)]
-struct Split {
-    is_side_by_side: bool,
-    fraction: f32,
-    first: Node,
-    second: Node,
+#[derive(Clone, Debug, PartialEq)]
+pub struct Split<T> {
+    pub is_side_by_side: bool,
+    pub fraction: f32,
+    pub first: Node<T>,
+    pub second: Node<T>,
 }
 
 /// A line between two parts. `path` tells which split it belongs to.
@@ -85,7 +86,7 @@ pub struct Divider {
     pub is_side_by_side: bool,
 }
 
-impl Split {
+impl<T> Split<T> {
     fn parts(&self, area: Rect) -> (Rect, Rect, Rect) {
         let length = if self.is_side_by_side { area.width } else { area.height } - DIVIDER;
         // A window can shrink below what its panes need.
@@ -107,7 +108,22 @@ impl Split {
     }
 }
 
-impl Node {
+impl<T> Node<T> {
+    /// The same splits with something else in them, from the left and the top.
+    pub fn map<U>(&self, change: &mut impl FnMut(&T) -> U) -> Node<U> {
+        match self {
+            Node::Pane(pane) => Node::Pane(change(pane)),
+            Node::Split(split) => Node::Split(Box::new(Split {
+                is_side_by_side: split.is_side_by_side,
+                fraction: split.fraction,
+                first: split.first.map(change),
+                second: split.second.map(change),
+            })),
+        }
+    }
+}
+
+impl Node<PaneId> {
     fn panes(&self, found: &mut Vec<PaneId>) {
         match self {
             Node::Pane(id) => found.push(*id),
@@ -133,7 +149,7 @@ impl Node {
         }
     }
 
-    fn find(&mut self, pane: PaneId) -> Option<&mut Node> {
+    fn find(&mut self, pane: PaneId) -> Option<&mut Node<PaneId>> {
         match self {
             Node::Pane(id) if *id == pane => Some(self),
             Node::Pane(_) => None,
@@ -144,7 +160,7 @@ impl Node {
     /// Gives the space of `pane` to the part next to it, and returns the first pane in that part.
     fn remove(&mut self, pane: PaneId) -> Option<PaneId> {
         let Node::Split(split) = self else { return None };
-        let is = |node: &Node| matches!(node, Node::Pane(id) if *id == pane);
+        let is = |node: &Node<PaneId>| matches!(node, Node::Pane(id) if *id == pane);
         let kept = if is(&split.first) {
             &mut split.second
         } else if is(&split.second) {
@@ -163,7 +179,7 @@ impl Node {
 #[derive(Debug)]
 pub struct Tab {
     pub id: TabId,
-    root: Node,
+    pub root: Node<PaneId>,
     pub focused: PaneId,
 }
 

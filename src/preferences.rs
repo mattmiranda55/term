@@ -10,14 +10,15 @@ use crate::layout::Edge;
 use crate::machines::Profile;
 use crate::make_room::SavedChange;
 use crate::overlay;
+use crate::saved::SavedWindow;
 use crate::system;
 use crate::tabs::Rect;
 use crate::theme::{CursorShape, Look};
 
 const APP_ID: &str = "com.mattmiranda55.term";
 
-/// Where the last window was: its top left corner, its size, and the display's scale, in pixels.
-type Frame = (i32, i32, u32, u32, f64);
+/// Where a window was: its top left corner, its size, and the display's scale, in pixels.
+pub type Frame = (i32, i32, u32, u32, f64);
 
 /// The name, host, user and port.
 type SavedProfile = [String; 4];
@@ -45,7 +46,11 @@ pub struct Preferences {
     pub profiles: Vec<Profile>,
     /// The hosts in ~/.ssh/config that the sidebar leaves out.
     pub hidden_hosts: BTreeSet<String>,
+    /// Where the last window was.
     frame: Option<Frame>,
+    /// What to open again after a restart.
+    pub open_windows: Vec<SavedWindow>,
+    pub overlay_tabs: Option<SavedWindow>,
     /// Why the last change was not saved.
     pub error: Option<String>,
 }
@@ -104,6 +109,8 @@ impl Preferences {
                 .collect(),
             hidden_hosts: hidden.into_iter().collect(),
             frame: store.get("windowFrame"),
+            open_windows: store.get("openWindows").unwrap_or_default(),
+            overlay_tabs: store.get("overlayTabs"),
             error: None,
             store,
         }
@@ -114,13 +121,11 @@ impl Preferences {
     }
 
     pub fn placement(&self) -> Option<WindowPlacement> {
-        let (x, y, width, height, scale) = self.frame?;
-        Some(WindowPlacement { position: (x, y), content_size: (width, height), scale, ..WindowPlacement::default() })
+        self.frame.map(placement)
     }
 
     pub fn set_placement(&mut self, place: &WindowPlacement) {
-        let (position, size) = place.restore.unwrap_or((place.position, place.content_size));
-        self.frame = Some((position.0, position.1, size.0, size.1, place.scale));
+        self.frame = Some(frame(place));
     }
 
     /// Writes what changed.
@@ -146,6 +151,8 @@ impl Preferences {
             profiles,
             hidden_hosts,
             frame,
+            open_windows,
+            overlay_tabs,
             error: _,
         } = self;
         let changes: Vec<SavedRoom> = room_changes
@@ -175,8 +182,19 @@ impl Preferences {
         put(store, "alertsForMessages", Some(*alerts_for_messages))?;
         put(store, "sshProfiles", Some(profiles))?;
         put(store, "hiddenSSHHosts", Some(hidden))?;
+        put(store, "openWindows", Some(open_windows.clone()))?;
+        put(store, "overlayTabs", overlay_tabs.clone())?;
         put(store, "windowFrame", *frame)
     }
+}
+
+pub fn placement((x, y, width, height, scale): Frame) -> WindowPlacement {
+    WindowPlacement { position: (x, y), content_size: (width, height), scale, ..WindowPlacement::default() }
+}
+
+pub fn frame(place: &WindowPlacement) -> Frame {
+    let (position, size) = place.restore.unwrap_or((place.position, place.content_size));
+    (position.0, position.1, size.0, size.1, place.scale)
 }
 
 fn rect([x, y, width, height]: [f32; 4]) -> Rect {
