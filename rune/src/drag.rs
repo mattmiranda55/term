@@ -19,6 +19,8 @@ pub enum Spot {
     Pane(PaneId, Direction),
     /// In the row of tabs, before the tab with this index.
     Bar(usize),
+    /// On the sidebar, for a tab of its own in that window.
+    Sidebar,
 }
 
 /// Makes a view something to drag.
@@ -47,6 +49,9 @@ pub fn target(view: El, key: &str, find: impl Fn(&Term, f32, f32) -> Option<Spot
                 if !term.can_drop_on_pane(dragged, pane, side) {
                     spot = None;
                 }
+            }
+            if spot == Some(Spot::Sidebar) && !term.can_drop_on_sidebar(dragged, &hovered) {
+                spot = None;
             }
             if let Some(window) = term.window_mut(&hovered) {
                 window.drop = spot;

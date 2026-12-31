@@ -1,6 +1,7 @@
 //! Small things that only the operating system can do.
 
 use rune::{LoginItemStatus, Tx};
+use rune_window::dpi::LogicalSize;
 
 /// Tests and pictures must not touch the user's settings, sounds or system. Rune alone does not count a test as
 /// headless until its first window is made.
@@ -21,12 +22,20 @@ pub fn confirm(question: &str, detail: &str, action: &str) -> bool {
     }
 }
 
-/// Settings of a native window that Rune does not offer. `step` is how much a dragged edge moves at once.
-pub fn set_up_window(handle: &rune::WindowHandle, step: Option<(f32, f32)>, option_is_alt: bool) {
+/// How a window with terminals resizes.
+pub struct Grid {
+    /// How much a dragged edge moves at once.
+    pub step: (f32, f32),
+    pub smallest: (f32, f32),
+}
+
+/// Settings of a native window that Rune does not offer.
+pub fn set_up_window(handle: &rune::WindowHandle, grid: Option<Grid>, option_is_alt: bool) {
     // A window that is not open yet is set up when it gets the keyboard.
     let Ok(window) = handle.window() else { return };
-    if let Some((width, height)) = step {
-        window.set_resize_increments(Some(rune_window::dpi::LogicalSize::new(width, height)));
+    if let Some(Grid { step, smallest }) = grid {
+        window.set_resize_increments(Some(LogicalSize::new(step.0, step.1)));
+        window.set_min_inner_size(Some(LogicalSize::new(smallest.0, smallest.1)));
     }
     #[cfg(target_os = "macos")]
     {

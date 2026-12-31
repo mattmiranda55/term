@@ -1,6 +1,7 @@
 //! Screens for `--snap`, which draws to a file without opening a window.
 
 use crate::app::Term;
+use crate::machines::{Machines, Profile};
 use crate::pane::Pane;
 use crate::shell::Shell;
 use crate::tabs::Direction;
@@ -29,6 +30,35 @@ pub fn sample(term: &mut Term) {
         fill(pane);
     }
     term.open_settings();
+
+    let fourth = term.make_tab();
+    let pane = fourth.focused;
+    term.open_window(fourth, None, None);
+    let pane = term.panes.get_mut(&pane).unwrap();
+    pane.session.name = "term".to_string();
+    pane.session.detail = "rune-prototype".to_string();
+    fill(pane);
+    term.windows[1].is_focused = true;
+    term.windows[1].has_sidebar = true;
+    let profile = |name: &str, host: &str, user: &str| Profile {
+        name: name.to_string(),
+        host: host.to_string(),
+        user: user.to_string(),
+        port: String::new(),
+    };
+    let profiles = vec![
+        profile("web1", "10.0.0.1", "deploy"),
+        profile("web1-root", "10.0.0.1", "root"),
+        profile("database", "db.example.com", "admin"),
+    ];
+    term.machines = Machines::new(profiles, Default::default());
+
+    let fifth = term.make_tab();
+    let pane = fifth.focused;
+    term.open_window(fifth, None, None);
+    fill(term.panes.get_mut(&pane).unwrap());
+    let key = term.windows[2].key.clone();
+    term.open_jump(&key);
 }
 
 fn fill(pane: &mut Pane) {

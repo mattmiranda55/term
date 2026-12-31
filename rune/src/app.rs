@@ -1,5 +1,6 @@
 //! Everything that is open, and what the user can do with it.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -10,11 +11,13 @@ use rune::{
 
 use crate::commands::{self, Command};
 use crate::drag::{Dragged, Spot};
+use crate::machines::{Connection, Machines};
 use crate::overlay;
 use crate::pane::{self, Pane};
 use crate::preferences::Preferences;
 use crate::settings;
 use crate::shell::Style;
+use crate::sidebar::{self, Editor};
 use crate::system;
 use crate::tabs::{Direction, PaneId, Rect, Tab, TabId};
 use crate::theme::Colors;
@@ -26,6 +29,8 @@ pub const OVERLAY: &str = "main";
 /// Sessions are looked up again this long after a terminal in view changes, and after a hidden one does.
 const REFRESH: Duration = Duration::from_millis(200);
 const HIDDEN_REFRESH: Duration = Duration::from_secs(1);
+/// Nothing tells when a program starts or ends, so a sidebar in view looks this often.
+const SIDEBAR_REFRESH: Duration = Duration::from_secs(1);
 
 pub struct Term {
     pub app: AppHandle<Term>,
@@ -40,6 +45,10 @@ pub struct Term {
     overlay_handle: Arc<Mutex<Option<WindowHandle>>>,
     /// In the order they were opened.
     pub windows: Vec<Window>,
+    pub machines: Machines,
+    /// The sidebar lists the logins that are hidden too.
+    pub shows_hidden: bool,
+    pub editor: Option<Editor>,
     option_is_alt: bool,
     /// The tab that was selected when a drag of it began, while another one shows in its window.
     pub stepped_aside: Option<TabId>,
@@ -51,6 +60,8 @@ impl Term {
     pub fn new(app: AppHandle<Term>, overlay_handle: Arc<Mutex<Option<WindowHandle>>>) -> Term {
         let preferences = Preferences::open();
         let colors = preferences.look.colors();
+        let mut machines = Machines::new(preferences.profiles.clone(), preferences.hidden_hosts.clone());
+        machines.read_config();
         let (width, height) = overlay::SIZE;
         Term {
             app,
@@ -64,6 +75,9 @@ impl Term {
             is_overlay_open: false,
             overlay_handle,
             windows: Vec::new(),
+            machines,
+            shows_hidden: false,
+            editor: None,
             option_is_alt: false,
             stepped_aside: None,
             next_id: 1,
@@ -116,10 +130,14 @@ impl Term {
 
     /// A tab with a new shell in it.
     pub fn make_tab(&mut self) -> Tab {
+        self.make_connected_tab(None)
+    }
+
+    fn make_connected_tab(&mut self, connection: Option<Connection>) -> Tab {
         let (tab, pane) = (self.id(), self.id());
         let app = self.app.clone();
         let wake = Arc::new(move || app.wake());
-        self.panes.insert(pane, Pane::new(wake, self.style, self.option_is_alt));
+        self.panes.insert(pane, Pane::new(wake, self.style, self.option_is_alt, connection));
         Tab::new(tab, pane)
     }
 
@@ -167,14 +185,26 @@ impl Term {
         self.set_up_native_windows();
     }
 
-    fn new_tab(&mut self, key: &str) {
-        let tab = self.make_tab();
+    /// Opens a shell that connects, in a new tab or beside the terminal in use.
+    pub fn connect(&mut self, key: &str, connection: Connection, in_split: bool) {
+        if in_split {
+            self.split(key, Direction::Right, Some(connection));
+        } else {
+            self.new_tab(key, Some(connection));
+        }
+        self.refresh_sessions();
+        self.refresh_after(pane::CONNECTING);
+        self.app.wake();
+    }
+
+    fn new_tab(&mut self, key: &str, connection: Option<Connection>) {
+        let tab = self.make_connected_tab(connection);
         let window = self.window_mut(key).unwrap();
         window.insert(tab, window.selected_index() + 1);
         self.settle();
     }
 
-    fn split(&mut self, key: &str, side: Direction) {
+    fn split(&mut self, key: &str, side: Direction, connection: Option<Connection>) {
         let window = self.window(key).unwrap();
         let Some(tab) = window.selected_tab() else { return };
         let (id, pane) = (tab.id, tab.focused);
@@ -182,7 +212,7 @@ impl Term {
             system::beep();
             return;
         }
-        let new = self.make_tab();
+        let new = self.make_connected_tab(connection);
         self.tab_mut(id).unwrap().insert(new, pane, side);
         self.settle();
     }
@@ -279,7 +309,35 @@ impl Term {
         }
     }
 
+    pub fn confirm_closing_pane(&mut self, pane: PaneId, tx: &mut Tx) {
+        if self.may_close(&[pane]) {
+            self.close_pane(pane, tx);
+        }
+    }
+
     // Changing what shows
+
+    /// Brings one terminal to the front and gives it the keyboard.
+    pub fn show_pane(&mut self, pane: PaneId, tx: &mut Tx) {
+        let Some(key) = self.window_of_pane(pane).map(|window| window.key.clone()) else { return };
+        self.focus_pane(pane);
+        if !self.window(&key).unwrap().is_focused {
+            tx.focus_window(key);
+        }
+    }
+
+    /// The terminals with something for the user, in the order to visit them: the most urgent first, then the one
+    /// that has waited longest. Starts after the one the user is in, so that going to the first one again and again
+    /// visits them all.
+    pub fn waiting(&self) -> Vec<PaneId> {
+        let state = |id: &PaneId| self.panes[id].session.status.as_ref().filter(|status| status.is_news());
+        let mut waiting: Vec<PaneId> = self.panes.keys().copied().filter(|id| state(id).is_some()).collect();
+        waiting.sort_by_key(|id| (Reverse(state(id).unwrap().state), self.panes[id].status_since));
+        if let Some(current) = waiting.iter().position(|id| self.panes[id].is_focused) {
+            waiting.rotate_left(current + 1);
+        }
+        waiting
+    }
 
     pub fn select(&mut self, id: TabId) {
         if let Some(key) = self.window_of_tab(id).map(|window| window.key.clone()) {
@@ -305,12 +363,14 @@ impl Term {
     /// Fits every shell to its place, starts new ones, and tells them which one has the keyboard. Called after
     /// every change of tabs, splits, sizes and focus.
     pub fn settle(&mut self) {
+        let editing = self.editor.as_ref().map(|editor| editor.window.clone());
         for window in std::iter::once(&mut self.overlay).chain(&mut self.windows) {
+            let has_keyboard = window.is_focused && window.jump.is_none() && editing.as_ref() != Some(&window.key);
             for tab in &window.tabs {
                 let is_selected = tab.id == window.selected;
                 for (id, rect) in tab.layout(window.area).0 {
                     let pane = self.panes.get_mut(&id).unwrap();
-                    pane.set_focus(window.is_focused && is_selected && tab.focused == id);
+                    pane.set_focus(has_keyboard && is_selected && tab.focused == id);
                     pane.resize((rect.width, rect.height));
                     pane.start();
                 }
@@ -324,7 +384,7 @@ impl Term {
 
     fn update_titles(&mut self, tx: &mut Tx) {
         for window in &mut self.windows {
-            if let Some(title) = window.new_title(&self.panes).map(str::to_string) {
+            if let Some(title) = window.new_title(&self.panes) {
                 window.title.clone_from(&title);
                 tx.in_window(&window.key, move |tx| tx.set_title(title));
             }
@@ -370,6 +430,9 @@ impl Term {
         if self.panes.values().any(Pane::has_changed) {
             self.refresh_after(HIDDEN_REFRESH);
         }
+        if self.windows.iter().any(|window| window.has_sidebar && window.is_visible) {
+            self.refresh_after(SIDEBAR_REFRESH);
+        }
         self.update_titles(tx);
         if let Some(at) = self.refresh_at {
             let left = at.saturating_duration_since(Instant::now());
@@ -395,7 +458,7 @@ impl Term {
     pub fn refresh_sessions(&mut self) -> bool {
         let mut changed = false;
         for pane in self.panes.values_mut() {
-            changed |= pane.refresh_session(|target| target.host.clone());
+            changed |= pane.refresh_session(|target| self.machines.name(target));
         }
         if changed {
             self.settle();
@@ -405,16 +468,26 @@ impl Term {
 
     fn key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         let key = tx.window_key().unwrap().to_string();
+        let has_field = self.has_field(&key);
         if let Some(command) = commands::find(event, tx.key_base()) {
+            let is_for_field = matches!(command, Command::Copy | Command::Paste | Command::SelectAll);
+            if has_field && is_for_field {
+                return false;
+            }
             self.run(command, &key, tx);
             return true;
         }
-        self.focused_pane(&key).is_some_and(|pane| pane.key(event, tx))
+        !has_field && self.focused_pane(&key).is_some_and(|pane| pane.key(event, tx))
+    }
+
+    /// Whether a text field has taken the keyboard from the terminals.
+    fn has_field(&self, key: &str) -> bool {
+        self.is_editing(key) || self.window(key).is_some_and(|window| window.jump.is_some())
     }
 
     fn key_up(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         let key = tx.window_key().unwrap().to_string();
-        if let Some(pane) = self.focused_pane(&key) {
+        if !self.has_field(&key) && let Some(pane) = self.focused_pane(&key) {
             pane.key_up(event, tx);
         }
         false
@@ -422,7 +495,7 @@ impl Term {
 
     fn ime(&mut self, event: &Ime, tx: &mut Tx) -> bool {
         let key = tx.window_key().unwrap().to_string();
-        self.focused_pane(&key).is_some_and(|pane| pane.ime(event))
+        !self.has_field(&key) && self.focused_pane(&key).is_some_and(|pane| pane.ime(event))
     }
 
     fn focus(&mut self, is_focused: bool, tx: &mut Tx) {
@@ -431,15 +504,27 @@ impl Term {
         let Some(window) = self.window_mut(&key) else { return };
         window.is_focused = is_focused;
         if is_focused {
+            self.machines.read_config();
             self.set_up_native_windows();
         }
         self.settle();
     }
 
-    fn set_up_native_windows(&self) {
+    fn visibility(&mut self, is_visible: bool, tx: &mut Tx) {
+        let key = tx.window_key().unwrap().to_string();
+        if let Some(window) = self.window_mut(&key) {
+            window.is_visible = is_visible;
+            self.app.wake();
+        }
+    }
+
+    pub fn set_up_native_windows(&self) {
         let overlay = self.overlay_handle.lock().unwrap();
-        for handle in self.windows.iter().filter_map(|window| window.handle.as_ref()) {
-            system::set_up_window(handle, Some(self.style.cell), self.option_is_alt);
+        for window in &self.windows {
+            let (width, height) = window::SMALLEST;
+            let smallest = (if window.has_sidebar { width + sidebar::WIDTH } else { width }, height);
+            let grid = Some(system::Grid { step: self.style.cell, smallest });
+            system::set_up_window(window.handle.as_ref().unwrap(), grid, self.option_is_alt);
         }
         if let Some(handle) = &*overlay {
             system::set_up_window(handle, None, self.option_is_alt);
@@ -465,18 +550,16 @@ impl Term {
         let (pane, area, index, count) = (tab.focused, window.area, window.selected_index(), window.tabs.len());
         match command {
             Command::NewWindow => self.new_window(),
-            Command::NewTab => self.new_tab(key),
-            Command::Split(_) | Command::Focus(_) if is_overlay => {}
-            Command::Split(side) => self.split(key, side),
+            Command::NewTab => self.new_tab(key, None),
+            Command::Split(_) | Command::Focus(_) | Command::Jump | Command::Sidebar if is_overlay => {}
+            Command::Split(side) => self.split(key, side, None),
+            Command::Jump => self.toggle_jump(key, tx),
+            Command::Sidebar => self.toggle_sidebar(key),
             Command::Focus(direction) => match tab.neighbor(direction, area) {
                 Some(pane) => self.focus_pane(pane),
                 None => system::beep(),
             },
-            Command::Close => {
-                if self.may_close(&[pane]) {
-                    self.close_pane(pane, tx);
-                }
-            }
+            Command::Close => self.confirm_closing_pane(pane, tx),
             Command::Copy => self.panes[&pane].copy(tx),
             Command::Paste => tx.read_clipboard(move |term: &mut Term, content, _| {
                 if let Some(pane) = term.panes.get_mut(&pane) {
@@ -554,6 +637,11 @@ impl Term {
         !is_onto_itself && tab.can_split(pane, side, window.area)
     }
 
+    /// A whole tab of the same window has nowhere to go there.
+    pub fn can_drop_on_sidebar(&mut self, dragged: Dragged, key: &str) -> bool {
+        !self.moves_whole_tab(dragged) || self.window_of_tab(dragged.tab).is_some_and(|window| window.key != key)
+    }
+
     /// Moves what is dragged. Returns false when it stays where it was.
     pub fn drop_on(&mut self, dragged: Dragged, spot: Spot, key: &str, tx: &mut Tx) -> bool {
         match spot {
@@ -566,6 +654,13 @@ impl Term {
                 let target = target.tabs.iter().find(|tab| tab.contains(pane)).unwrap().id;
                 self.tab_mut(target).unwrap().insert(tab, pane, side);
                 self.window_mut(key).unwrap().selected = target;
+            }
+            Spot::Sidebar => {
+                if !self.can_drop_on_sidebar(dragged, key) {
+                    return false;
+                }
+                let Some(tab) = self.take(dragged, tx) else { return false };
+                self.window_mut(key).unwrap().insert(tab, usize::MAX);
             }
             Spot::Bar(index) => {
                 let old = self.window(key).unwrap().tabs.iter().position(|tab| tab.id == dragged.tab);
@@ -638,6 +733,7 @@ fn window_spec(key: &str, size: (f32, f32)) -> SharedWindowSpec<Term> {
         .on_key_up_capture(Term::key_up)
         .on_ime(Term::ime)
         .on_focus(Term::focus)
+        .on_visibility(Term::visibility)
         .on_mods(|term, held, _| {
             for pane in term.panes.values_mut() {
                 pane.find_link(held);

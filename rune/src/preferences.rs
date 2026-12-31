@@ -1,10 +1,12 @@
 //! What the user picked, saved between launches.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 
 use rune::WindowPlacement;
 use rune::prefs::{FromPrefsValue, Prefs, ToPrefsValue};
 
+use crate::machines::Profile;
 use crate::system;
 use crate::theme::{CursorShape, Look};
 
@@ -13,12 +15,18 @@ const APP_ID: &str = "com.mattmiranda55.term.rune";
 /// Where the last window was: its top left corner, its size, and the display's scale, in pixels.
 type Frame = (i32, i32, u32, u32, f64);
 
+/// The name, host, user and port.
+type SavedProfile = [String; 4];
+
 pub struct Preferences {
     store: Prefs,
     pub look: Look,
     /// How solid the overlay's background is, from 0 to 1.
     pub opacity: f32,
     pub blurs: bool,
+    pub profiles: Vec<Profile>,
+    /// The hosts in ~/.ssh/config that the sidebar leaves out.
+    pub hidden_hosts: BTreeSet<String>,
     frame: Option<Frame>,
     /// Why the last change was not saved.
     pub error: Option<String>,
@@ -45,10 +53,17 @@ impl Preferences {
                 .find(|known| shape.as_deref() == Some(known.id()))
                 .unwrap_or(standard.cursor_shape),
         };
+        let profiles: Vec<SavedProfile> = store.get("sshProfiles").unwrap_or_default();
+        let hidden: Vec<String> = store.get("hiddenSSHHosts").unwrap_or_default();
         Preferences {
             look,
             opacity: store.get("opacity").unwrap_or(0.8),
             blurs: store.get("overlayBlur").unwrap_or(true),
+            profiles: profiles
+                .into_iter()
+                .map(|[name, host, user, port]| Profile { name, host, user, port })
+                .collect(),
+            hidden_hosts: hidden.into_iter().collect(),
             frame: store.get("windowFrame"),
             error: None,
             store,
@@ -71,7 +86,10 @@ impl Preferences {
     }
 
     fn write(&mut self) -> Result<(), Box<dyn Error>> {
-        let Preferences { store, look, opacity, blurs, frame, error: _ } = self;
+        let Preferences { store, look, opacity, blurs, profiles, hidden_hosts, frame, error: _ } = self;
+        let profiles: Vec<SavedProfile> =
+            profiles.iter().cloned().map(|Profile { name, host, user, port }| [name, host, user, port]).collect();
+        let hidden: Vec<String> = hidden_hosts.iter().cloned().collect();
         put(store, "theme", Some(look.theme.clone()))?;
         put(store, "backgroundColor", look.background)?;
         put(store, "textColor", look.text)?;
@@ -81,6 +99,8 @@ impl Preferences {
         put(store, "cursorShape", Some(look.cursor_shape.id().to_string()))?;
         put(store, "opacity", Some(*opacity))?;
         put(store, "overlayBlur", Some(*blurs))?;
+        put(store, "sshProfiles", Some(profiles))?;
+        put(store, "hiddenSSHHosts", Some(hidden))?;
         put(store, "windowFrame", *frame)
     }
 }

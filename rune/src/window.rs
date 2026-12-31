@@ -6,7 +6,9 @@ use rune::{Color, Cursor, Cx, Drag, El, Phase, Tx, WindowHandle, el};
 
 use crate::app::Term;
 use crate::drag::{self, Dragged, Spot};
+use crate::jump::{self, Jump};
 use crate::pane::{self, PADDING, Pane};
+use crate::sidebar;
 use crate::tabbar;
 use crate::tabs::{Divider, PaneId, Rect, Tab, TabId};
 
@@ -14,6 +16,8 @@ pub const SIZE: (f32, f32) = (800.0, 500.0);
 pub const SMALLEST: (f32, f32) = (320.0, 160.0);
 pub const TITLE_BAR: f32 = 32.0;
 
+/// Beside the sidebar, the terminal is a rounded card with this much room around it.
+const CARD: (f32, f32) = (8.0, 9.0);
 const GRIP: (f32, f32) = (64.0, 12.0);
 /// How far from a divider the pointer can grab it.
 const DIVIDER_REACH: f32 = 3.0;
@@ -35,6 +39,10 @@ pub struct Window {
     pub title: String,
     /// Where a drag would land.
     pub drop: Option<Spot>,
+    pub has_sidebar: bool,
+    /// Whether any of it can be seen.
+    pub is_visible: bool,
+    pub jump: Option<Jump>,
 }
 
 impl Window {
@@ -50,6 +58,9 @@ impl Window {
             bar_width: 0.0,
             title: "Term".to_string(),
             drop: None,
+            has_sidebar: false,
+            is_visible: true,
+            jump: None,
         }
     }
 
@@ -58,9 +69,13 @@ impl Window {
     }
 
     /// The title that the system should show, when it shows another one.
-    pub fn new_title<'a>(&self, panes: &'a BTreeMap<PaneId, Pane>) -> Option<&'a str> {
+    pub fn new_title(&self, panes: &BTreeMap<PaneId, Pane>) -> Option<String> {
         let title = panes[&self.selected_tab()?.focused].title();
         (title != self.title).then_some(title)
+    }
+
+    pub fn contains(&self, pane: PaneId) -> bool {
+        self.tabs.iter().any(|tab| tab.contains(pane))
     }
 
     pub fn selected_index(&self) -> usize {
@@ -94,30 +109,46 @@ pub fn view(term: &Term, cx: &mut Cx<Term>) -> El {
     let key = cx.window_key().unwrap().to_string();
     // The last frame of a window that is closing.
     let Some(window) = term.window(&key) else { return el() };
+    // Clicking the sidebar or a tab must not take the keyboard away from the terminal.
+    cx.keyboard_focus_only();
     let accent = cx.accent();
     let size_key = key.clone();
     let area_key = key.clone();
     let title_bar = tabbar::view(term, window, cx);
     let terminals = terminals(term, window, accent)
-        .w_full()
         .grow(1.0)
+        .h_full()
+        .min_w(0.0)
         .on_layout(move |term: &mut Term, [x, y, width, height]| {
             if let Some(window) = term.window_mut(&area_key) {
                 window.area = Rect::new(x, y, width, height);
                 term.settle();
             }
         });
-    rune::col()
+    let mut content = rune::row().key("content").w_full().grow(1.0).min_h(0.0);
+    content = if window.has_sidebar {
+        let card = rune::row().key("card").grow(1.0).min_w(0.0).h_full().pr(CARD.0).pb(CARD.0);
+        content.child(sidebar::view(term, window, accent)).child(card.child(terminals.clip_rounded(CARD.1)))
+    } else {
+        content.child(rune::row().key("card").grow(1.0).min_w(0.0).h_full().child(terminals))
+    };
+    if let Some(jump) = &window.jump {
+        content = content.child(jump::view(term, &key, jump));
+    }
+    let mut layer = Vec::new();
+    sidebar::editor(term, &key, &mut layer);
+    let view = rune::col()
         .w_full()
         .h_full()
-        .fill(term.colors.background)
+        .fill(term.colors.chrome)
         .on_layout(move |term: &mut Term, [_, _, width, height]| {
             if let Some(window) = term.window_mut(&size_key) {
                 window.size = (width, height);
             }
         })
         .child(title_bar)
-        .child(terminals)
+        .child(content);
+    rune_kit_core::root(view, layer)
 }
 
 /// The terminals of the selected tab.

@@ -21,6 +21,8 @@ pub enum Command {
     Focus(Direction),
     /// Counted from 0.
     Tab(usize),
+    Jump,
+    Sidebar,
     Settings,
     Quit,
 }
@@ -32,6 +34,9 @@ pub enum Command {
 pub fn find(event: &KeyEvent, base: Option<char>) -> Option<Command> {
     let mods = event.mods;
     let is_mac = cfg!(target_os = "macos");
+    if is_mac && mods.logo && mods.ctrl && event.key == Key::Command('s') {
+        return Some(Command::Sidebar);
+    }
     let (is_held, shift, option) =
         if is_mac { (mods.logo && !mods.ctrl, mods.shift, mods.alt) } else { (mods.ctrl && mods.shift, mods.alt, mods.alt) };
     if !is_held {
@@ -58,7 +63,9 @@ pub fn find(event: &KeyEvent, base: Option<char>) -> Option<Command> {
         ('c', false) => Command::Copy,
         ('v', false) => Command::Paste,
         ('a', false) => Command::SelectAll,
+        ('k', false) => Command::Jump,
         ('k', true) => Command::Clear,
+        ('s', false) if !is_mac => Command::Sidebar,
         ('m', false) if is_mac => Command::Minimize,
         ('[' | '{', _) if shift || !is_mac => Command::PreviousTab,
         (']' | '}', _) if shift || !is_mac => Command::NextTab,
@@ -82,6 +89,8 @@ pub fn menu_items() -> Vec<MenuItem<Term>> {
         MenuItem::separator().menu("Shell"),
         item("Shell", "Split Right", "cmd+d", Command::Split(Direction::Right)),
         item("Shell", "Split Down", "cmd+shift+d", Command::Split(Direction::Down)),
+        item("View", "Show or Hide Sidebar", "cmd+ctrl+s", Command::Sidebar),
+        item("View", "Jump to...", "cmd+k", Command::Jump),
         item("Edit", "Clear", "cmd+shift+k", Command::Clear),
         item("Window", "Show Previous Tab", "cmd+shift+[", Command::PreviousTab),
         item("Window", "Show Next Tab", "cmd+shift+]", Command::NextTab),

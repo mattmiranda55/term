@@ -114,7 +114,36 @@ pub fn view(term: &Term, window: &Window, cx: &mut Cx<Term>) -> El {
         .pr(insets.trailing.max(8.0))
         .items_center()
         .window_drag()
-        .child(tabs(term, window, cx.accent()))
+        .child(top_button(term, window, "toggle-sidebar", "Show or Hide Sidebar", Command::Sidebar, icon(&icons::SIDEBAR, 16.0)))
+        .child(el().w(4.0).shrink_by(0.0))
+        // The sidebar lists the same sessions as the tabs, so only one of them shows.
+        .child(if window.has_sidebar { el().grow(1.0) } else { tabs(term, window, cx.accent()) })
+        .child(el().w(8.0).shrink_by(0.0))
+        .child(
+            top_button(term, window, "open-jump", "Jump to a Session or Machine", Command::Jump, icon(&icons::SEARCH, 13.0))
+                .child(text(if cfg!(target_os = "macos") { "\u{2318}K" } else { "Ctrl+Shift+K" })
+                    .font(detail_font())
+                    .color(term.colors.secondary_text)),
+        )
+}
+
+fn top_button(term: &Term, window: &Window, key: &str, label: &str, command: Command, symbol: El) -> El {
+    let window = window.key.clone();
+    row()
+        .key(key)
+        .h(TITLE_BAR - 2.0 * INSET)
+        .min_w(32.0)
+        .px(6.0)
+        .gap(4.0)
+        .center()
+        .shrink_by(0.0)
+        .radius(6.0)
+        .hover_fill(term.colors.panel)
+        .no_window_drag()
+        .label(label)
+        .help(label)
+        .on_press(move |term: &mut Term, tx: &mut Tx| term.run(command, &window, tx))
+        .child(symbol.color(term.colors.secondary_text))
 }
 
 fn tabs(term: &Term, window: &Window, accent: Color) -> El {

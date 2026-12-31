@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use libghostty_vt::key::Action;
 use libghostty_vt::mouse;
@@ -13,7 +13,8 @@ use rune::{
 
 use crate::keys::{self, Stroke};
 use crate::app::Term;
-use crate::session::{Facts, Session};
+use crate::machines::Connection;
+use crate::session::{Facts, Kind, Session};
 use crate::shell::{self, ProgramStatus, Shell, Style};
 use crate::ssh::Target;
 use crate::system;
@@ -29,6 +30,8 @@ const NOTCH_LINES: f32 = 3.0;
 const SCROLL_REPEAT: Duration = Duration::from_millis(15);
 /// Paste questions show this much of the text.
 const SHOWN_PASTE: usize = 500;
+/// How long a host that was picked in the sidebar counts before its ssh runs.
+pub const CONNECTING: Duration = Duration::from_secs(3);
 
 /// One shell and how it is drawn.
 pub struct Pane {
@@ -51,6 +54,9 @@ pub struct Pane {
     composing: String,
     title: Option<String>,
     status: Option<ProgramStatus>,
+    pub status_since: Instant,
+    connection: Option<Connection>,
+    connecting_until: Option<Instant>,
     pub session: Session,
     /// The rows are older than the screen, because the pane was hidden.
     is_stale: bool,
@@ -83,7 +89,7 @@ fn font_name(name: &str) -> &'static str {
 }
 
 impl Pane {
-    pub fn new(wake: Waker, style: Style, option_is_alt: bool) -> Pane {
+    pub fn new(wake: Waker, style: Style, option_is_alt: bool, connection: Option<Connection>) -> Pane {
         Pane {
             wake,
             shell: None,
@@ -99,6 +105,9 @@ impl Pane {
             composing: String::new(),
             title: None,
             status: None,
+            status_since: Instant::now(),
+            connecting_until: connection.as_ref().map(|_| Instant::now() + CONNECTING),
+            connection,
             session: Session::starting(),
             is_stale: false,
         }
@@ -141,6 +150,7 @@ impl Pane {
         #[cfg(test)]
         if let Some(shell) = crate::tests::fake_shell(self.size, self.style) {
             self.shell = Some(shell);
+            self.type_connection();
             return;
         }
         let mut command = CommandBuilder::new_default_prog();
@@ -149,6 +159,13 @@ impl Pane {
         command.env("COLORTERM", "truecolor");
         command.env("TERM_PROGRAM", "term-rune");
         self.shell = Some(Shell::start(self.size.0, self.size.1, self.style, command, self.wake.clone()));
+        self.type_connection();
+    }
+
+    fn type_connection(&mut self) {
+        if let (Some(shell), Some(connection)) = (&mut self.shell, &self.connection) {
+            shell.text(&format!("{}\r", connection.command));
+        }
     }
 
     pub fn has_changed(&self) -> bool {
@@ -188,6 +205,9 @@ impl Pane {
             self.title = Some(title);
         }
         if let Some(status) = news.status {
+            if status.as_ref().map(|status| status.state) != self.status.as_ref().map(|status| status.state) {
+                self.status_since = Instant::now();
+            }
             self.status = status;
         }
         changed
@@ -201,12 +221,18 @@ impl Pane {
         if program.is_none() {
             self.status = None;
         }
+        // A host that was just picked counts, so the sidebar does not change twice.
+        let running = shell.running_command().and_then(|command| Target::from_command(&command));
+        if running.is_some() || self.connecting_until.is_some_and(|until| Instant::now() >= until) {
+            self.connecting_until = None;
+        }
+        let picked = self.connecting_until.and(self.connection.as_ref()).map(|connection| connection.target.clone());
         let facts = Facts {
             title: self.title.as_deref().unwrap_or_default(),
             program,
             folder: shell.folder(),
             status: self.status.clone(),
-            target: shell.running_command().and_then(|command| Target::from_command(&command)),
+            target: running.or(picked),
         };
         let session = Session::new(facts, &self.session, machine_name);
         let changed = session != self.session;
@@ -214,11 +240,18 @@ impl Pane {
         changed
     }
 
-    pub fn title(&self) -> &str {
-        match &self.title {
+    pub fn title(&self) -> String {
+        let title = match &self.title {
             Some(title) if !title.is_empty() => title,
             _ if self.session.name.is_empty() => "Term",
             _ => &self.session.name,
+        };
+        // The local shell comes back when ssh ends.
+        match &self.connection {
+            Some(connection) if self.session.kind == Kind::Remote && !title.contains(&connection.name) => {
+                format!("{}: {title}", connection.name)
+            }
+            _ => title.to_string(),
         }
     }
 
