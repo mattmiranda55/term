@@ -1414,6 +1414,7 @@ dependencies = [
  "rune",
  "rune-kit-core",
  "rune-notify",
+ "rune-objc",
  "rune-window",
 ]
 

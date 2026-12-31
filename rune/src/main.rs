@@ -5,8 +5,12 @@ mod drag;
 mod icons;
 mod jump;
 mod keys;
+mod layout;
 mod link;
+#[cfg(target_os = "macos")]
+mod mac;
 mod machines;
+mod make_room;
 mod overlay;
 mod pane;
 mod preferences;
@@ -23,6 +27,8 @@ mod theme;
 mod tray;
 mod url;
 mod window;
+#[cfg(windows)]
+mod windows;
 
 fn main() {
     let app = app::app();
@@ -31,8 +37,10 @@ fn main() {
     // Runs once the system has told how the app was started.
     app.handle().update(move |term, _| {
         if !system::is_offscreen() {
+            system::watch_apps(handle.clone());
             term.tray = Some(tray::new(handle));
         }
+        term.recover_windows();
         if !rune::login_item::launched_at_login() {
             term.new_window();
         }

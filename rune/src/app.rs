@@ -7,14 +7,15 @@ use std::time::{Duration, Instant};
 
 use rune::{
     App, AppHandle, AppSpec, CloseResponse, Ime, KeyEvent, QuitResponse, SharedWindowSpec, Titlebar, Tray, Tx,
-    WindowHandle,
+    WindowHandle, WindowOptions,
 };
 
 use crate::alerts::{Alert, Alerts};
 use crate::commands::{self, Command};
 use crate::drag::{Dragged, Spot};
 use crate::machines::{Connection, Machines};
-use crate::overlay;
+use crate::make_room::MakeRoom;
+use crate::overlay::{self, Place, Resizing, Reveal};
 use crate::pane::{self, Pane};
 use crate::preferences::Preferences;
 use crate::settings;
@@ -34,6 +35,9 @@ const HIDDEN_REFRESH: Duration = Duration::from_secs(1);
 /// Nothing tells when a program starts or ends, so a sidebar in view looks this often.
 const SIDEBAR_REFRESH: Duration = Duration::from_secs(1);
 
+/// How often the overlay is drawn while it moves in or out.
+const FRAME: Duration = Duration::from_millis(8);
+
 pub struct Term {
     pub app: AppHandle<Term>,
     pub preferences: Preferences,
@@ -44,6 +48,12 @@ pub struct Term {
     pub panes: BTreeMap<PaneId, Pane>,
     pub overlay: Window,
     pub is_overlay_open: bool,
+    /// None until the overlay first opens.
+    pub place: Option<Place>,
+    /// The overlay's movement in or out.
+    pub reveal: Option<Reveal>,
+    pub resizing: Option<Resizing>,
+    pub make_room: MakeRoom<system::OtherApps>,
     overlay_handle: Arc<Mutex<Option<WindowHandle>>>,
     /// In the order they were opened.
     pub windows: Vec<Window>,
@@ -79,6 +89,10 @@ impl Term {
             panes: BTreeMap::new(),
             overlay: Window::new(OVERLAY.to_string(), None, Rect::new(0.0, 0.0, width, height)),
             is_overlay_open: false,
+            place: None,
+            reveal: None,
+            resizing: None,
+            make_room: MakeRoom::new(system::OtherApps),
             overlay_handle,
             windows: Vec::new(),
             machines,
@@ -150,14 +164,28 @@ impl Term {
         Tab::new(tab, pane)
     }
 
+    /// Does something after a while, even when no window is open.
+    pub fn after(&self, wait: Duration, act: impl FnOnce(&mut Term) + Send + 'static) {
+        let app = self.app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(wait);
+            app.update(|term, _| act(term));
+        });
+    }
+
     pub fn new_window(&mut self) {
         let tab = self.make_tab();
+        let position = self.next_position();
+        self.open_window(tab, position, None);
+    }
+
+    /// Below and beside the last window. None without one.
+    pub fn next_position(&self) -> Option<(f64, f64)> {
         let last = self.windows.last().and_then(|window| window.handle.as_ref()?.placement());
-        let position = last.map(|last| {
+        last.map(|last| {
             let (x, y) = last.position;
             (f64::from(x) / last.scale + 24.0, f64::from(y) / last.scale + 24.0)
-        });
-        self.open_window(tab, position, None);
+        })
     }
 
     /// The position is the top left corner, in points.
@@ -253,11 +281,11 @@ impl Term {
 
     fn close_window(&mut self, key: &str, tx: &mut Tx) {
         if key == OVERLAY {
-            self.is_overlay_open = false;
-        } else {
-            self.remember_place(key);
-            self.windows.retain(|window| window.key != key);
+            self.close_overlay();
+            return;
         }
+        self.remember_place(key);
+        self.windows.retain(|window| window.key != key);
         tx.in_window(key, |tx| tx.close_window());
     }
 
@@ -336,7 +364,7 @@ impl Term {
         let Some(key) = self.window_of_pane(pane).map(|window| window.key.clone()) else { return };
         self.focus_pane(pane);
         if key == OVERLAY {
-            self.open_overlay(tx);
+            self.show_overlay(tx);
             return;
         }
         if !self.window(&key).unwrap().is_focused {
@@ -492,6 +520,14 @@ impl Term {
             self.see_panes();
             changed = true;
         }
+        if let Some(reveal) = &self.reveal {
+            changed = true;
+            if reveal.is_over() {
+                self.reveal = None;
+            } else {
+                tx.wake_after(FRAME);
+            }
+        }
         if self.update_shown() {
             changed = true;
             self.refresh_after(REFRESH);
@@ -604,6 +640,7 @@ impl Term {
         }
         if let Some(handle) = &*overlay {
             system::set_up_window(handle, None, self.option_is_alt);
+            system::set_up_overlay(handle);
         }
     }
 
@@ -637,6 +674,9 @@ impl Term {
                 Some(pane) => self.focus_pane(pane),
                 None => system::beep(),
             },
+            Command::Close if is_overlay && count > 1 => self.confirm_closing_tab(tab.id, tx),
+            // Its last shell keeps running, for the next time.
+            Command::Close if is_overlay => self.close_overlay(),
             Command::Close => self.confirm_closing_pane(pane, tx),
             Command::Copy => self.panes[&pane].copy(tx),
             Command::Paste => tx.read_clipboard(move |term: &mut Term, content, _| {
@@ -822,22 +862,54 @@ fn window_spec(key: &str, size: (f32, f32)) -> SharedWindowSpec<Term> {
         .on_close(Term::window_closed)
 }
 
+/// A bare, clear panel above other windows. On macOS it takes the keyboard without bringing Term to the front, and
+/// it shows on every space and over full-screen apps.
+fn overlay_options() -> WindowOptions {
+    const ALL_SPACES: usize = 1;
+    const TRANSIENT: usize = 1 << 3;
+    const IGNORES_CYCLE: usize = 1 << 6;
+    const OVER_FULL_SCREEN: usize = 1 << 8;
+    const FLOATING: isize = 3;
+    if cfg!(target_os = "macos") {
+        let spaces = ALL_SPACES | TRANSIENT | IGNORES_CYCLE | OVER_FULL_SCREEN;
+        WindowOptions::launcher_panel().macos(|mac| mac.level(FLOATING).collection_behavior(spaces).shadow(false))
+    } else {
+        let options = WindowOptions::default().visible(false).borderless(true).transparent(true);
+        options.always_on_top(true).resizable(false).windows(|windows| windows.tool_window(true))
+    }
+}
+
 pub fn app() -> App<Term> {
     let app = App::new(AppSpec::<Term> {
         poll: Some(Term::poll),
         on_key: Some(Term::key),
         min_size: Some((0.0, 0.0)),
         #[cfg(debug_assertions)]
-        scenes: &[("sample", crate::sample)],
+        scenes: &[
+            ("sample", crate::sample),
+            ("overlay-settings", |term| {
+                crate::sample(term);
+                term.preferences.makes_room = true;
+                term.page.show_tab(1);
+            }),
+            ("general-settings", |term| {
+                crate::sample(term);
+                term.page.alerts_blocked = true;
+                term.page.show_tab(2);
+            }),
+        ],
         ..AppSpec::new("Term Rune", overlay::SIZE, || unreachable!(), overlay::view)
     })
     // Unlike `windowless`, this waits until the system has told how the app was started.
     .windowless_if(|_| true);
     let handle = app.handle();
+    let screens_handle = app.handle();
     let overlay_handle = Arc::new(Mutex::new(None));
     let slot = overlay_handle.clone();
     let app = app
         .init(move || Term::new(handle, overlay_handle))
+        .window_options(overlay_options())
+        .on_displays(move |_, _| screens_handle.update(|term, _| term.screens_changed()))
         .on_window(move |handle| *slot.lock().unwrap() = Some(handle.clone()))
         .global_shortcut(overlay::SHORTCUT, Term::toggle_overlay)
         .global_shortcut(overlay::WAITING_SHORTCUT, Term::show_waiting)
@@ -864,6 +936,10 @@ pub fn app() -> App<Term> {
             term.windows.is_empty()
         })
         .on_quit_request(Term::quit_request)
-        .on_quit(|term, _| term.alerts.remove_all());
+        .on_quit(|term, _| {
+            term.alerts.remove_all();
+            term.make_room.close();
+            term.after_making_room();
+        });
     if cfg!(target_os = "macos") { commands::menu_items().into_iter().fold(app, App::menu_item) } else { app }
 }

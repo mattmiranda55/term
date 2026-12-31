@@ -17,11 +17,11 @@ impl Rect {
         Rect { x, y, width, height }
     }
 
-    fn right(&self) -> f32 {
+    pub fn right(&self) -> f32 {
         self.x + self.width
     }
 
-    fn bottom(&self) -> f32 {
+    pub fn bottom(&self) -> f32 {
         self.y + self.height
     }
 

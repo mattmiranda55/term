@@ -1,6 +1,6 @@
 # Rune prototype
 
-A test of [Rune](https://github.com/anomalyco/rune) as the base for a version of Term that runs on Windows and macOS. It has a regular window and the overlay, with one shell each. The Swift app does not use anything in this folder.
+A test of [Rune](https://github.com/anomalyco/rune) as the base for a version of Term that runs on Windows and macOS. It has a regular window and the overlay, each with its own tabs. The Swift app does not use anything in this folder.
 
 Build it from the repository root:
 
@@ -14,7 +14,10 @@ Open it. The regular window appears, and the overlay waits for its shortcut:
 open "build/Term Rune.app"
 ```
 
-- Ctrl+` opens the overlay, focuses it when another app has the keyboard, or hides it.
+- Ctrl+` opens the overlay, focuses it when another app has the keyboard, or hides it. It has its own tabs, and a button that turns a tab into a window.
+- Drag the free edges of the overlay to resize it. The settings choose the edge of the screen it opens from.
+- "Make room" in the overlay's settings shrinks the window you are using while the overlay is open. macOS asks for
+  Accessibility permission first. The build is signed without a certificate, so macOS can ask again after a rebuild.
 - Dragging selects text and copies it. A double click picks a word and a triple click a line. Option selects a rectangle, and Shift selects when a program has the mouse.
 - Cmd+C, Cmd+V and Cmd+A copy, paste and select all. Pasting text that could run a command asks first. Cmd+Shift+K clears the screen.
 - Cmd+click opens web and mail links.
@@ -54,7 +57,7 @@ cargo run -- --window window-12 --snap ../build/window.png --scene sample --scal
 
 ## Left out
 
-Tabs in the overlay, its notch shape and the option to make room for it.
+"Make room" works on macOS only. On Windows its settings are hidden.
 
 ## Parts
 

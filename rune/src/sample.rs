@@ -10,7 +10,10 @@ use crate::tabs::Direction;
 pub fn sample(term: &mut Term) {
     let tab = term.make_tab();
     term.overlay.insert(tab, 0);
-    term.is_overlay_open = true;
+    let second = term.make_tab();
+    term.overlay.insert(second, 0);
+    term.open_overlay();
+    term.reveal = None;
     term.overlay.is_focused = true;
 
     let mut first = term.make_tab();
@@ -25,7 +28,7 @@ pub fn sample(term: &mut Term) {
     window.selected = selected;
     window.is_focused = true;
     window.bar_width = 700.0;
-    for (pane, name) in term.panes.values_mut().zip(["term", "term", "~", "api", "a folder with quite a long name"]) {
+    for (pane, name) in term.panes.values_mut().zip(["term", "a folder with quite a long name", "term", "~", "api", "a folder with quite a long name"]) {
         pane.session.name = name.to_string();
         fill(pane);
     }

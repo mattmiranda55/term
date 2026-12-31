@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, channel};
 
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 
-use crate::app::{Term, app};
+use crate::app::{OVERLAY, Term, app};
 use crate::overlay;
 use crate::shell::{Shell, Style};
 use crate::window::Window;
@@ -66,7 +66,7 @@ impl Desk {
     }
 
     pub fn with<R>(&mut self, act: impl FnOnce(&mut Runtime<Term>) -> R) -> R {
-        self.runtime.with_window(&self.key, act).unwrap()
+        if self.key == OVERLAY { act(&mut self.runtime) } else { self.runtime.with_window(&self.key, act).unwrap() }
     }
 
     pub fn draw(&mut self) {

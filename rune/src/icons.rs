@@ -25,6 +25,11 @@ pub static SEARCH: Icon = Icon {
     view: 16.0,
     body: r#"<circle cx="7" cy="7" r="4.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.2 10.2L13.4 13.4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>"#,
 };
+pub static POP_OUT: Icon = Icon {
+    name: "pop-out",
+    view: 16.0,
+    body: r#"<path d="M5.5 4.5V4A1.5 1.5 0 0 1 7 2.5H12.5A1.5 1.5 0 0 1 14 4V8.5A1.5 1.5 0 0 1 12.5 10H12" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="2" y="6" width="8.5" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M2 8.4H10.5" stroke="currentColor" stroke-width="1.2"/>"#,
+};
 pub static CONNECT: Icon = Icon {
     name: "connect",
     view: 16.0,

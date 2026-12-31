@@ -13,6 +13,7 @@ use crate::alerts;
 use crate::app::Term;
 use crate::commands::{self, Command};
 use crate::icons;
+use crate::layout::Edge;
 use crate::preferences::Preferences;
 use crate::system;
 use crate::theme::{CursorShape, Look, THEMES, Theme};
@@ -33,6 +34,7 @@ pub struct Page {
     login: LoginItemStatus,
     login_error: Option<String>,
     pub alerts_blocked: bool,
+    can_move_windows: bool,
 }
 
 impl Default for Page {
@@ -46,7 +48,15 @@ impl Default for Page {
             login: LoginItemStatus::Disabled,
             login_error: None,
             alerts_blocked: false,
+            can_move_windows: system::can_move_windows(),
         }
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Page {
+    pub fn show_tab(&mut self, tab: usize) {
+        self.tab = tab;
     }
 }
 
@@ -170,6 +180,8 @@ pub fn spec() -> SharedWindowSpec<Term> {
         .centered()
         .keep_app_alive()
         .on_key(Term::settings_key)
+        // The user can come back from allowing something.
+        .on_focus(|term, _, _| term.page.can_move_windows = system::can_move_windows())
         .on_close(|term, _| term.is_settings_open = false)
 }
 
@@ -418,7 +430,68 @@ fn overlay(term: &Term, k: &Kit) -> Vec<El> {
         term.preferences.save();
     });
     let about_blur = "Keeps text readable over a busy window. Turn it off if a game slows down.";
-    vec![section(k, "", vec![line(k, "Opacity", "", opacity), line(k, "Blur behind the overlay", about_blur, blur)])]
+    let edges = Edge::ALL.map(Edge::name);
+    let edge = SegmentedControl::new(&edges, Edge::ALL.iter().position(|edge| *edge == preferences.overlay_edge))
+        .key("edge")
+        .label("Open from")
+        .fit()
+        .on_pick(|term: &mut Term, index, _| {
+            term.preferences.overlay_edge = Edge::ALL[index];
+            term.preferences.save();
+            term.reopen_overlay();
+        })
+        .build(k);
+    let mut rows = vec![
+        line(k, "Opacity", "", opacity),
+        line(k, "Blur behind the overlay", about_blur, blur),
+        line(k, "Open from", "", edge),
+    ];
+    if cfg!(target_os = "macos") {
+        rows.extend(make_room(term, k));
+    }
+    vec![section(k, "", rows)]
+}
+
+fn make_room(term: &Term, k: &Kit) -> Vec<El> {
+    let Preferences { makes_room, room_gap, .. } = term.preferences;
+    let toggle = switch(k, "make-room", "Make room", makes_room, |term| {
+        term.preferences.makes_room ^= true;
+        term.preferences.save();
+        if term.preferences.makes_room && !system::can_move_windows() {
+            system::ask_to_move_windows();
+        }
+        term.reopen_overlay();
+    });
+    let about = "Shrinks the window you are using while the overlay is open, then puts it back.";
+    let mut rows = vec![line(k, "Make room", about, toggle)];
+    if !makes_room {
+        return rows;
+    }
+    let gap = Slider::new("gap", room_gap)
+        .range(0.0..=32.0)
+        .label("Gap between windows")
+        .hide_label()
+        .value_text(format!("{room_gap:.0} pt"))
+        .width(200.0)
+        .on_change(|term: &mut Term, gap: f32, is_done| {
+            if gap.round() != term.preferences.room_gap {
+                term.preferences.room_gap = gap.round();
+                term.gap_changed();
+            }
+            if is_done {
+                term.preferences.save();
+            }
+        })
+        .build(k);
+    let size = text(format!("{room_gap:.0} pt")).font(k.ty.small).color(k.c.text_muted).a11y_hidden();
+    let gap = row().gap(8.0).items_center().child(gap).child(row().w(36.0).justify_end().child(size));
+    rows.push(line(k, "Gap between windows", "", gap));
+    if !term.page.can_move_windows {
+        let open = Button::new("Open System Settings")
+            .on_press(|_: &mut Term, tx: &mut Tx| system::open_window_permission(tx));
+        rows.push(line(k, "Make room needs permission", "Allow Term under Accessibility.", open.build(k)));
+    }
+    rows
 }
 
 // General
@@ -437,7 +510,7 @@ fn general(term: &Term, k: &Kit) -> Vec<El> {
     let mut alerts = vec![line(k, "When it needs you", about, needed), line(k, "When it finishes", "", done)];
     if term.page.alerts_blocked && (alerts_when_needed || alerts_when_done) {
         let open = Button::new("Open System Settings").on_press(|_: &mut Term, _: &mut Tx| system::open_alert_settings());
-        alerts.push(line(k, "Your system is blocking these. Allow Term under Notifications.", "", open.build(k)));
+        alerts.push(line(k, "Your system is blocking these", "Allow Term under Notifications.", open.build(k)));
     }
     let login = switch(k, "login", "Start at login", starts_at_login(term.page.login), Term::toggle_login);
     let about = "Term starts in the background, so the overlay shortcut works right away.";

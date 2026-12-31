@@ -6,8 +6,12 @@ use std::error::Error;
 use rune::WindowPlacement;
 use rune::prefs::{FromPrefsValue, Prefs, ToPrefsValue};
 
+use crate::layout::Edge;
 use crate::machines::Profile;
+use crate::make_room::SavedChange;
+use crate::overlay;
 use crate::system;
+use crate::tabs::Rect;
 use crate::theme::{CursorShape, Look};
 
 const APP_ID: &str = "com.mattmiranda55.term.rune";
@@ -18,12 +22,23 @@ type Frame = (i32, i32, u32, u32, f64);
 /// The name, host, user and port.
 type SavedProfile = [String; 4];
 
+/// The process, the normal frame and the changed frame of another app's window.
+type SavedRoom = (i32, [f32; 4], [f32; 4]);
+
 pub struct Preferences {
     store: Prefs,
     pub look: Look,
     /// How solid the overlay's background is, from 0 to 1.
     pub opacity: f32,
     pub blurs: bool,
+    pub overlay_edge: Edge,
+    /// The size on the top and the bottom of the screen.
+    pub overlay_size: (f32, f32),
+    pub side_width: f32,
+    pub makes_room: bool,
+    pub room_gap: f32,
+    /// The windows that make room has moved and not put back yet.
+    pub room_changes: Vec<SavedChange>,
     pub alerts_when_needed: bool,
     pub alerts_when_done: bool,
     pub profiles: Vec<Profile>,
@@ -55,12 +70,30 @@ impl Preferences {
                 .find(|known| shape.as_deref() == Some(known.id()))
                 .unwrap_or(standard.cursor_shape),
         };
+        let edge = store.get::<String>("overlayEdge");
+        let changes: Vec<SavedRoom> = store.get("roomChanges").unwrap_or_default();
         let profiles: Vec<SavedProfile> = store.get("sshProfiles").unwrap_or_default();
         let hidden: Vec<String> = store.get("hiddenSSHHosts").unwrap_or_default();
         Preferences {
             look,
             opacity: store.get("opacity").unwrap_or(0.8),
             blurs: store.get("overlayBlur").unwrap_or(true),
+            overlay_edge: Edge::ALL
+                .into_iter()
+                .find(|known| edge.as_deref() == Some(known.id()))
+                .unwrap_or(Edge::Top),
+            overlay_size: store.get("overlaySize").unwrap_or(overlay::SIZE),
+            side_width: store.get("sideWidth").unwrap_or(overlay::SIDE_WIDTH),
+            makes_room: store.get("makesRoom").unwrap_or(false),
+            room_gap: store.get("roomGap").unwrap_or(8.0),
+            room_changes: changes
+                .into_iter()
+                .map(|(process, original, applied)| SavedChange {
+                    process,
+                    original: rect(original),
+                    applied: rect(applied),
+                })
+                .collect(),
             alerts_when_needed: store.get("alertsWhenNeeded").unwrap_or(true),
             alerts_when_done: store.get("alertsWhenDone").unwrap_or(false),
             profiles: profiles
@@ -90,7 +123,28 @@ impl Preferences {
     }
 
     fn write(&mut self) -> Result<(), Box<dyn Error>> {
-        let Preferences { store, look, opacity, blurs, alerts_when_needed, alerts_when_done, profiles, hidden_hosts, frame, error: _ } = self;
+        let Preferences {
+            store,
+            look,
+            opacity,
+            blurs,
+            overlay_edge,
+            overlay_size,
+            side_width,
+            makes_room,
+            room_gap,
+            room_changes,
+            alerts_when_needed,
+            alerts_when_done,
+            profiles,
+            hidden_hosts,
+            frame,
+            error: _,
+        } = self;
+        let changes: Vec<SavedRoom> = room_changes
+            .iter()
+            .map(|change| (change.process, numbers(change.original), numbers(change.applied)))
+            .collect();
         let profiles: Vec<SavedProfile> =
             profiles.iter().cloned().map(|Profile { name, host, user, port }| [name, host, user, port]).collect();
         let hidden: Vec<String> = hidden_hosts.iter().cloned().collect();
@@ -103,12 +157,26 @@ impl Preferences {
         put(store, "cursorShape", Some(look.cursor_shape.id().to_string()))?;
         put(store, "opacity", Some(*opacity))?;
         put(store, "overlayBlur", Some(*blurs))?;
+        put(store, "overlayEdge", Some(overlay_edge.id().to_string()))?;
+        put(store, "overlaySize", Some(*overlay_size))?;
+        put(store, "sideWidth", Some(*side_width))?;
+        put(store, "makesRoom", Some(*makes_room))?;
+        put(store, "roomGap", Some(*room_gap))?;
+        put(store, "roomChanges", Some(changes))?;
         put(store, "alertsWhenNeeded", Some(*alerts_when_needed))?;
         put(store, "alertsWhenDone", Some(*alerts_when_done))?;
         put(store, "sshProfiles", Some(profiles))?;
         put(store, "hiddenSSHHosts", Some(hidden))?;
         put(store, "windowFrame", *frame)
     }
+}
+
+fn rect([x, y, width, height]: [f32; 4]) -> Rect {
+    Rect::new(x, y, width, height)
+}
+
+fn numbers(rect: Rect) -> [f32; 4] {
+    [rect.x, rect.y, rect.width, rect.height]
 }
 
 fn put<T>(store: &mut Prefs, key: &str, value: Option<T>) -> Result<(), Box<dyn Error>>

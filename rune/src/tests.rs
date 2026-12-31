@@ -18,6 +18,8 @@ mod alerts;
 mod desk;
 mod input;
 mod machines;
+mod overlay;
+mod room;
 mod sessions;
 mod settings;
 mod tabs;
@@ -226,6 +228,7 @@ fn the_overlay_types_into_its_own_shell() {
     desk.runtime.window_focus(true);
     desk.runtime.key(KeyEvent { key: Key::Text("l".into()), mods: Mods::default() });
     desk.runtime.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    desk.runtime.update(|term, _| term.reveal = None);
     desk.draw();
     assert!(desk.runtime.find("screen").is_some());
     assert_eq!([desk.typed(0), desk.typed(1)], ["", "l\r"]);

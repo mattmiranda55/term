@@ -1,7 +1,19 @@
 //! Small things that only the operating system can do.
 
-use rune::{LoginItemStatus, Tx};
+use rune::{AppHandle, LoginItemStatus, Tx};
 use rune_window::dpi::LogicalSize;
+
+use crate::app::Term;
+use crate::layout::Screen;
+#[cfg(target_os = "macos")]
+use crate::mac as native;
+#[cfg(target_os = "macos")]
+pub use crate::mac::OtherApps;
+#[cfg(not(target_os = "macos"))]
+use crate::make_room::{Desktop, OtherWindow, Reading};
+use crate::tabs::Rect;
+#[cfg(windows)]
+use crate::windows as native;
 
 /// Tests and pictures must not touch the user's settings, sounds or system. Rune alone does not count a test as
 /// headless until its first window is made.
@@ -72,6 +84,104 @@ pub fn open_login_items(tx: &mut Tx) {
 pub fn open_alert_settings() {
     if rune_notify::open_settings().is_err() {
         beep();
+    }
+}
+
+/// The screen with the window that has the keyboard.
+pub fn active_screen() -> Screen {
+    if is_offscreen() { PRETEND_SCREEN } else { native::active_screen() }
+}
+
+pub fn screens() -> Vec<Screen> {
+    if is_offscreen() { vec![PRETEND_SCREEN] } else { native::screens() }
+}
+
+/// A laptop with a notch, for tests and pictures.
+const PRETEND_SCREEN: Screen = Screen {
+    frame: Rect { x: 0.0, y: 0.0, width: 1440.0, height: 900.0 },
+    usable: Rect { x: 0.0, y: 32.0, width: 1440.0, height: 800.0 },
+    notch: 180.0,
+};
+
+/// Whether the system lets Term move the windows of other apps.
+pub fn can_move_windows() -> bool {
+    #[cfg(target_os = "macos")]
+    return !is_offscreen() && native::can_move_windows();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+pub fn ask_to_move_windows() {
+    #[cfg(target_os = "macos")]
+    if !is_offscreen() {
+        native::ask_to_move_windows();
+    }
+}
+
+pub fn open_window_permission(tx: &mut Tx) {
+    if tx.open_url("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility").is_err() {
+        beep();
+    }
+}
+
+pub fn watch_apps(app: AppHandle<Term>) {
+    #[cfg(target_os = "macos")]
+    native::watch_apps(app);
+    #[cfg(not(target_os = "macos"))]
+    let _ = app;
+}
+
+/// Settings of the overlay's panel that Rune does not offer.
+pub fn set_up_overlay(handle: &rune::WindowHandle) {
+    #[cfg(target_os = "macos")]
+    if !is_offscreen() {
+        native::keep_shown(handle);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = handle;
+}
+
+/// Term does not move the windows of other apps on this system.
+#[cfg(not(target_os = "macos"))]
+pub struct OtherApps;
+
+#[cfg(not(target_os = "macos"))]
+#[derive(Clone, PartialEq)]
+pub enum NoWindow {}
+
+#[cfg(not(target_os = "macos"))]
+impl OtherWindow for NoWindow {
+    fn process(&self) -> i32 {
+        match *self {}
+    }
+
+    fn read(&self) -> Reading {
+        match *self {}
+    }
+
+    fn move_to(&self, _: Rect) {
+        match *self {}
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+impl Desktop for OtherApps {
+    type Window = NoWindow;
+
+    fn front_app(&self) -> Option<i32> {
+        None
+    }
+
+    fn focused_window(&self, _: i32) -> Option<NoWindow> {
+        None
+    }
+
+    fn windows(&self, _: i32) -> Vec<NoWindow> {
+        Vec::new()
+    }
+
+    fn usable_areas(&self) -> Vec<Rect> {
+        Vec::new()
     }
 }
 
