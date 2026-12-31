@@ -1,8 +1,7 @@
-use std::io::{Read, Write};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use libghostty_vt::effect::OnPtyWrite;
 use libghostty_vt::key::{Action, Encoder, Event, Key, Mods};
@@ -15,11 +14,15 @@ use libghostty_vt::{RenderState, Terminal, paste};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use rune::{Color, GridRow, Span, TextStyle, Waker};
 
-use crate::theme;
+use crate::{link, theme};
 
-/// The reader stops here until the window catches up, so fast output cannot fill memory.
+/// The reader stops here until the parser catches up, so fast output cannot fill memory.
 pub const MOST_WAITING: usize = 1 << 20;
-const PARSE_TIME: Duration = Duration::from_millis(8);
+
+struct Screen(Terminal<'static>);
+
+// SAFETY: libghostty-vt allows a terminal to move between threads when a lock guards every use.
+unsafe impl Send for Screen {}
 
 #[derive(Default)]
 struct Waiting {
@@ -28,10 +31,59 @@ struct Waiting {
     closed: bool,
 }
 
-#[derive(Default)]
-struct Output {
+/// What the reader, the parser and the window share.
+struct Shared {
     waiting: Mutex<Waiting>,
+    ready: Condvar,
     taken: Condvar,
+    screen: Mutex<Screen>,
+    changed: AtomicBool,
+    ended: AtomicBool,
+}
+
+impl Shared {
+    fn read(&self, mut reader: link::Reader) {
+        let mut chunk = vec![0; 64 << 10];
+        loop {
+            let count = reader.read(&mut chunk);
+            let mut waiting = self.waiting.lock().unwrap();
+            while waiting.bytes.len() >= MOST_WAITING && !waiting.closed {
+                waiting = self.taken.wait(waiting).unwrap();
+            }
+            waiting.bytes.extend_from_slice(&chunk[..count]);
+            waiting.ended = count == 0;
+            self.ready.notify_one();
+            if count == 0 || waiting.closed {
+                return;
+            }
+        }
+    }
+
+    fn parse(&self, wake: Waker) {
+        let mut bytes = Vec::new();
+        loop {
+            let mut waiting = self.waiting.lock().unwrap();
+            while waiting.bytes.is_empty() && !waiting.ended && !waiting.closed {
+                waiting = self.ready.wait(waiting).unwrap();
+            }
+            if waiting.closed {
+                return;
+            }
+            if waiting.bytes.is_empty() {
+                self.ended.store(true, Ordering::Release);
+                wake();
+                return;
+            }
+            std::mem::swap(&mut waiting.bytes, &mut bytes);
+            drop(waiting);
+            self.taken.notify_one();
+            self.screen.lock().unwrap().0.vt_write(&bytes);
+            bytes.clear();
+            if !self.changed.swap(true, Ordering::AcqRel) {
+                wake();
+            }
+        }
+    }
 }
 
 struct Replies(Sender<Vec<u8>>);
@@ -50,29 +102,24 @@ struct Process {
 
 /// A terminal screen, and the shell writing to it when there is one.
 pub struct Shell {
-    terminal: Terminal<'static>,
+    shared: Arc<Shared>,
     render: RenderState<'static>,
     row_iterator: RowIterator<'static>,
     cell_iterator: CellIterator<'static>,
     encoder: Encoder<'static>,
-    output: Arc<Output>,
     input: Sender<Vec<u8>>,
     process: Option<Process>,
     style: TextStyle,
+    pub columns: u16,
     pub rows: Vec<Rc<GridRow>>,
     pub cursor: Option<(u16, u16)>,
 }
 
-pub enum Progress {
-    Nothing,
-    Changed,
-    Ended,
-}
-
 impl Drop for Shell {
     fn drop(&mut self) {
-        self.output.waiting.lock().unwrap().closed = true;
-        self.output.taken.notify_one();
+        self.shared.waiting.lock().unwrap().closed = true;
+        self.shared.ready.notify_one();
+        self.shared.taken.notify_one();
         let Some(Process { mut child, master }) = self.process.take() else { return };
         // On its own thread, because a shell with unread output cannot exit until the pty closes.
         std::thread::spawn(move || {
@@ -86,112 +133,95 @@ impl Drop for Shell {
 
 impl Shell {
     /// A screen without a shell. `input` receives what a shell would.
-    pub fn screen(cols: u16, rows: u16, style: TextStyle, input: Sender<Vec<u8>>) -> Shell {
-        let mut terminal = Terminal::new(cols, rows).unwrap();
+    pub fn screen(columns: u16, rows: u16, style: TextStyle, input: Sender<Vec<u8>>) -> Shell {
+        let mut terminal = Terminal::new(columns, rows).unwrap();
         terminal.register_effects(Replies(input.clone())).unwrap().with_on_pty_write().unwrap();
         terminal.set_default_color_palette(Some(theme::palette())).unwrap();
         Shell {
-            terminal,
+            shared: Arc::new(Shared {
+                waiting: Mutex::default(),
+                ready: Condvar::new(),
+                taken: Condvar::new(),
+                screen: Mutex::new(Screen(terminal)),
+                changed: AtomicBool::new(false),
+                ended: AtomicBool::new(false),
+            }),
             render: RenderState::new().unwrap(),
             row_iterator: RowIterator::new().unwrap(),
             cell_iterator: CellIterator::new().unwrap(),
             encoder: Encoder::new().unwrap(),
-            output: Arc::default(),
             input,
             process: None,
             style,
-            rows: vec![Rc::new(GridRow::new("", Vec::new(), style)); rows.into()],
+            columns,
+            rows: empty_rows(rows, style),
             cursor: None,
         }
     }
 
-    pub fn start(cols: u16, rows: u16, style: TextStyle, command: CommandBuilder, wake: Waker) -> Shell {
-        let size = PtySize { rows, cols, pixel_width: 0, pixel_height: 0 };
-        let pair = native_pty_system().openpty(size).unwrap();
+    pub fn start(columns: u16, rows: u16, style: TextStyle, command: CommandBuilder, wake: Waker) -> Shell {
+        let pair = native_pty_system().openpty(pty_size(columns, rows)).unwrap();
         let child = pair.slave.spawn_command(command).unwrap();
         drop(pair.slave);
 
+        let (reader, mut writer) = link::open(&*pair.master);
         let (input, typed) = channel::<Vec<u8>>();
-        let mut writer = pair.master.take_writer().unwrap();
         // On its own thread, because writing blocks when a program is not reading.
         std::thread::spawn(move || {
             for bytes in typed {
-                if writer.write_all(&bytes).is_err() {
+                if writer.write(&bytes).is_err() {
                     break;
                 }
             }
         });
 
-        let mut shell = Shell::screen(cols, rows, style, input);
-        let mut reader = pair.master.try_clone_reader().unwrap();
-        let output = shell.output.clone();
-        std::thread::spawn(move || {
-            let mut chunk = vec![0; 64 << 10];
-            loop {
-                // macOS reports an error, not an empty read, when the shell ends.
-                let count = reader.read(&mut chunk).unwrap_or(0);
-                let mut waiting = output.waiting.lock().unwrap();
-                while waiting.bytes.len() >= MOST_WAITING && !waiting.closed {
-                    waiting = output.taken.wait(waiting).unwrap();
-                }
-                if waiting.closed {
-                    break;
-                }
-                let was_empty = waiting.bytes.is_empty();
-                waiting.bytes.extend_from_slice(&chunk[..count]);
-                waiting.ended = count == 0;
-                drop(waiting);
-                if was_empty || count == 0 {
-                    wake();
-                }
-                if count == 0 {
-                    break;
-                }
-            }
-        });
+        let mut shell = Shell::screen(columns, rows, style, input);
+        let shared = shell.shared.clone();
+        std::thread::spawn(move || shared.read(reader));
+        let shared = shell.shared.clone();
+        std::thread::spawn(move || shared.parse(wake));
         shell.process = Some(Process { child, master: pair.master });
         shell
     }
 
-    /// Parses what the shell has written. Stops after a few milliseconds so a flood cannot block typing.
-    pub fn read_output(&mut self, wake: &Waker) -> Progress {
-        let start = Instant::now();
-        let mut changed = false;
-        loop {
-            let (bytes, ended) = {
-                let mut waiting = self.output.waiting.lock().unwrap();
-                (std::mem::take(&mut waiting.bytes), waiting.ended)
-            };
-            self.output.taken.notify_one();
-            if bytes.is_empty() {
-                return match (ended, changed) {
-                    (true, _) => Progress::Ended,
-                    (_, true) => Progress::Changed,
-                    _ => Progress::Nothing,
-                };
-            }
-            self.terminal.vt_write(&bytes);
-            changed = true;
-            if start.elapsed() > PARSE_TIME {
-                wake();
-                return Progress::Changed;
-            }
+    fn terminal(&self) -> MutexGuard<'_, Screen> {
+        self.shared.screen.lock().unwrap()
+    }
+
+    pub fn has_ended(&self) -> bool {
+        self.shared.ended.load(Ordering::Acquire)
+    }
+
+    /// Whether the shell wrote anything since the last call. It wakes the window only once until then.
+    pub fn take_changed(&self) -> bool {
+        self.shared.changed.swap(false, Ordering::AcqRel)
+    }
+
+    pub fn resize(&mut self, columns: u16, rows: u16) {
+        if (columns, usize::from(rows)) == (self.columns, self.rows.len()) {
+            return;
+        }
+        self.terminal().0.resize(columns, rows, 0, 0).unwrap();
+        self.columns = columns;
+        self.rows = empty_rows(rows, self.style);
+        if let Some(process) = &self.process {
+            process.master.resize(pty_size(columns, rows)).unwrap();
         }
     }
 
     #[cfg(any(test, debug_assertions))]
     pub fn write_to_screen(&mut self, bytes: &[u8]) {
-        self.terminal.vt_write(bytes);
+        self.terminal().0.vt_write(bytes);
     }
 
     #[cfg(test)]
     pub fn waiting(&self) -> usize {
-        self.output.waiting.lock().unwrap().bytes.len()
+        self.shared.waiting.lock().unwrap().bytes.len()
     }
 
     /// Rebuilds the rows that changed. The others keep their finished layout.
     pub fn update_rows(&mut self) {
-        let snapshot = self.render.update(&self.terminal).unwrap();
+        let snapshot = self.render.update(&self.shared.screen.lock().unwrap().0).unwrap();
         let everything = matches!(snapshot.dirty().unwrap(), Dirty::Full);
         let cursor = snapshot.cursor().unwrap();
         self.cursor = cursor.viewport.filter(|_| cursor.visible).map(|at| (at.x, at.y));
@@ -218,12 +248,15 @@ impl Shell {
             event.set_unshifted_codepoint(unshifted);
         }
         let mut bytes = Vec::new();
-        self.encoder.set_options_from_terminal(&self.terminal).encode_to_vec(&event, &mut bytes).unwrap();
+        self.encoder
+            .set_options_from_terminal(&self.shared.screen.lock().unwrap().0)
+            .encode_to_vec(&event, &mut bytes)
+            .unwrap();
         self.send(bytes);
     }
 
     pub fn paste(&mut self, text: &str) {
-        let bracketed = self.terminal.mode(Mode::BRACKETED_PASTE).unwrap();
+        let bracketed = self.terminal().0.mode(Mode::BRACKETED_PASTE).unwrap();
         let mut text = text.as_bytes().to_vec();
         // Room for the markers around the text.
         let mut encoded = vec![0; text.len() + 16];
@@ -234,17 +267,25 @@ impl Shell {
 
     /// Up is negative.
     pub fn scroll(&mut self, lines: isize) {
-        self.terminal.scroll_viewport(ScrollViewport::Delta(lines)).unwrap();
+        self.terminal().0.scroll_viewport(ScrollViewport::Delta(lines)).unwrap();
     }
 
     fn send(&mut self, bytes: Vec<u8>) {
         if bytes.is_empty() {
             return;
         }
-        self.terminal.scroll_viewport(ScrollViewport::Bottom).unwrap();
+        self.terminal().0.scroll_viewport(ScrollViewport::Bottom).unwrap();
         // Fails only after the shell has ended.
         let _ = self.input.send(bytes);
     }
+}
+
+fn empty_rows(rows: u16, style: TextStyle) -> Vec<Rc<GridRow>> {
+    vec![Rc::new(GridRow::new("", Vec::new(), style)); rows.into()]
+}
+
+fn pty_size(columns: u16, rows: u16) -> PtySize {
+    PtySize { rows, cols: columns, pixel_width: 0, pixel_height: 0 }
 }
 
 fn draw_row(row: &RowIteration<'static, '_>, cell_iterator: &mut CellIterator<'static>, style: TextStyle) -> GridRow {

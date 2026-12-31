@@ -1377,6 +1377,7 @@ dependencies = [
 name = "term-rune"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "libghostty-vt",
  "portable-pty",
  "rune",
