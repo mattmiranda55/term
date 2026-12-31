@@ -44,6 +44,10 @@ pub struct Preferences {
     pub alerts_when_needed: bool,
     pub alerts_when_done: bool,
     pub alerts_for_messages: bool,
+    /// The program of new terminals. None for the system's.
+    pub shell: Option<String>,
+    /// None for home.
+    pub start_folder: Option<String>,
     /// What opens the files that the user clicks.
     pub editor: Editor,
     pub profiles: Vec<Profile>,
@@ -110,6 +114,8 @@ impl Preferences {
             alerts_when_needed: store.get("alertsWhenNeeded").unwrap_or(true),
             alerts_when_done: store.get("alertsWhenDone").unwrap_or(false),
             alerts_for_messages: store.get("alertsForMessages").unwrap_or(true),
+            shell: store.get("shell"),
+            start_folder: store.get("startFolder"),
             editor: Editor::ALL
                 .into_iter()
                 .find(|known| editor.as_deref() == Some(known.id()))
@@ -164,6 +170,8 @@ impl Preferences {
             alerts_when_needed,
             alerts_when_done,
             alerts_for_messages,
+            shell,
+            start_folder,
             editor,
             profiles,
             hidden_hosts,
@@ -201,6 +209,8 @@ impl Preferences {
         put(store, "alertsWhenNeeded", Some(*alerts_when_needed))?;
         put(store, "alertsWhenDone", Some(*alerts_when_done))?;
         put(store, "alertsForMessages", Some(*alerts_for_messages))?;
+        put(store, "shell", shell.clone())?;
+        put(store, "startFolder", start_folder.clone())?;
         put(store, "editor", Some(editor.id().to_string()))?;
         put(store, "sshProfiles", Some(profiles))?;
         put(store, "hiddenSSHHosts", Some(hidden))?;

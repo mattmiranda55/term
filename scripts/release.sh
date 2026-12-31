@@ -24,8 +24,12 @@ archive="build/Term-macOS-arm64.zip"
 rm -f "$archive"
 ditto -c -k --keepParent build/Term.app "$archive"
 
+notes='- `Term-macOS-arm64.zip` is for a Mac with Apple silicon. macOS blocks it the first time: see [how to open it](https://github.com/mattmiranda55/term#download).
+- `Term-Windows-x64.exe` is for Windows. It has not been used on a PC yet.'
+
 # The draft must exist before the tag, because the tag starts the Windows build that adds to it.
-gh release create "$tag" "$archive" --draft --target "$(git rev-parse HEAD)" --title "Term $version" --generate-notes
+gh release create "$tag" "$archive" --draft --target "$(git rev-parse HEAD)" --title "Term $version" \
+    --notes "$notes" --generate-notes
 git tag "$tag"
 git push origin "$tag"
 echo "GitHub publishes $tag when the Windows build is done."

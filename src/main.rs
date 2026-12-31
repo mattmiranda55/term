@@ -27,6 +27,7 @@ mod search;
 mod session;
 mod settings;
 mod shell;
+mod shells;
 mod sidebar;
 mod ssh;
 mod system;

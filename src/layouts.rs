@@ -89,7 +89,7 @@ impl Term {
             places.push(match (&place.target, &place.folder) {
                 (Some(target), _) => self.machines.name(target),
                 (None, Some(folder)) => folder_name(folder),
-                (None, None) => folder_name(&std::env::home_dir().unwrap().to_string_lossy()),
+                (None, None) => folder_name(&self.start_folder()),
             });
         });
         places.join(", ")

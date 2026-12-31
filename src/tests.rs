@@ -26,6 +26,7 @@ mod room;
 mod saved;
 mod sessions;
 mod settings;
+mod shells;
 mod tabs;
 mod windows;
 

@@ -2,6 +2,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -175,8 +176,17 @@ impl Term {
         let pane = self.id();
         let app = self.app.clone();
         let wake = Arc::new(move || app.wake());
-        self.panes.insert(pane, Pane::new(wake, self.style, self.option_is_alt, start));
+        // The folder can be gone by now, and a shell cannot start in it then.
+        let folder = start.folder.filter(|folder| Path::new(folder).is_dir()).unwrap_or_else(|| self.start_folder());
+        let shell = self.preferences.shell.clone();
+        self.panes.insert(pane, Pane::new(wake, self.style, self.option_is_alt, shell, &folder, start.connection));
         pane
+    }
+
+    /// Where a terminal starts when nothing else says so.
+    pub fn start_folder(&self) -> String {
+        let folder = self.preferences.start_folder.clone().filter(|folder| Path::new(folder).is_dir());
+        folder.unwrap_or_else(|| std::env::home_dir().unwrap().to_string_lossy().into_owned())
     }
 
     /// Does something after a while, even when no window is open.

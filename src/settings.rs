@@ -1,7 +1,9 @@
 //! The settings window.
 
+use std::path::{Path, PathBuf};
+
 use rune::{
-    Color, Cx, El, KeyEvent, LoginItemStatus, MacWindowOptions, ScrollSpec, SharedWindowSpec, TextEdit, Tx,
+    Color, Cx, El, FileDialogOptions, KeyEvent, LoginItemStatus, MacWindowOptions, PopupItem, PopupMenu, ScrollSpec, SharedWindowSpec, TextEdit, Tx,
     WindowOptions, col, el, row, text,
 };
 use rune_kit_core::{
@@ -10,6 +12,7 @@ use rune_kit_core::{
 };
 
 use crate::alerts;
+use crate::session;
 use crate::app::Term;
 use crate::commands::{self, Command};
 use crate::files::Editor;
@@ -17,6 +20,7 @@ use crate::icons;
 use crate::layout::Edge;
 use crate::layouts;
 use crate::preferences::Preferences;
+use crate::shells;
 use crate::system;
 use crate::theme::{CursorShape, Look, THEMES, Theme};
 
@@ -35,6 +39,8 @@ pub struct Page {
     hex: TextEdit,
     login: LoginItemStatus,
     login_error: Option<String>,
+    /// Why the shell or the start folder was not changed.
+    start_error: Option<String>,
     pub alerts_blocked: bool,
     can_move_windows: bool,
 }
@@ -49,6 +55,7 @@ impl Default for Page {
             hex: TextEdit::new(""),
             login: LoginItemStatus::Disabled,
             login_error: None,
+            start_error: None,
             alerts_blocked: false,
             can_move_windows: system::can_move_windows(),
         }
@@ -522,6 +529,101 @@ fn saved_layouts(term: &Term, k: &Kit) -> Vec<El> {
 
 // General
 
+fn new_terminals(term: &Term, k: &Kit) -> Vec<El> {
+    let Preferences { shell, start_folder, .. } = &term.preferences;
+    let shell_name = shell.as_deref().map_or_else(|| "Default".to_string(), shells::name);
+    let pick_shell = Button::new(shell_name).on_press(Term::show_shells).build(k).key("shell");
+    let folder_name = start_folder.as_deref().map_or_else(|| "Home".to_string(), session::folder_name);
+    let pick_folder = Button::new(folder_name).on_press(Term::show_start_folders).build(k).key("start-folder");
+    let about_folder = match start_folder {
+        Some(folder) => folder,
+        None if cfg!(windows) => "Where every new terminal starts.",
+        None => "Where a new window starts. A new tab or split starts in the folder you are in.",
+    };
+    let mut rows = vec![line(k, "Shell", shell.as_deref().unwrap_or_default(), pick_shell)];
+    if shell.as_ref().is_some_and(|shell| !shells::can_start(shell)) {
+        rows.push(problem(k, "shell-gone", "This shell is gone. New terminals use the default one.".to_string()));
+    }
+    rows.push(line(k, "Start folder", about_folder, pick_folder));
+    if start_folder.as_ref().is_some_and(|folder| !Path::new(folder).is_dir()) {
+        rows.push(problem(k, "folder-gone", "This folder is gone. New terminals start at home.".to_string()));
+    }
+    if let Some(error) = &term.page.start_error {
+        rows.push(problem(k, "start-error", error.clone()));
+    }
+    rows
+}
+
+impl Term {
+    fn show_shells(&mut self, tx: &mut Tx) {
+        let current = self.preferences.shell.clone();
+        let mut shells = shells::installed();
+        if let Some(current) = &current
+            && !shells.iter().any(|(_, path)| path == current)
+        {
+            shells.push((current.clone(), current.clone()));
+        }
+        let menu = PopupMenu::new().item(PopupItem::new("default", "Default").checked(current.is_none()));
+        let menu = shells.iter().enumerate().fold(menu, |menu, (index, (name, path))| {
+            menu.item(PopupItem::new(index.to_string(), name.as_str()).checked(current.as_ref() == Some(path)))
+        });
+        let menu = menu.separator().item(PopupItem::new("choose", "Choose a program\u{2026}"));
+        tx.popup_menu(menu, "shell", move |term: &mut Term, picked, tx| match picked {
+            None => {}
+            Some("default") => term.set_shell(None),
+            Some("choose") => {
+                let options = FileDialogOptions { title: "Choose a shell".into(), ..FileDialogOptions::default() };
+                let options = if cfg!(windows) { options.filter("Programs", &["exe"]) } else { options };
+                tx.open_file(options, |term: &mut Term, answer, _| match answer {
+                    Ok(Some(path)) => term.set_shell(Some(path.to_string_lossy().into_owned())),
+                    Ok(None) => {}
+                    Err(error) => term.page.start_error = Some(format!("The shell was not changed: {error}")),
+                });
+            }
+            Some(index) => term.set_shell(Some(shells[index.parse::<usize>().unwrap()].1.clone())),
+        });
+    }
+
+    fn set_shell(&mut self, shell: Option<String>) {
+        if let Some(path) = shell.as_ref().filter(|path| !shells::can_start(path)) {
+            self.page.start_error = Some(format!("The shell was not changed: {path} is not a program."));
+            return;
+        }
+        self.page.start_error = None;
+        self.preferences.shell = shell;
+        self.preferences.save();
+    }
+
+    fn show_start_folders(&mut self, tx: &mut Tx) {
+        let current = self.preferences.start_folder.clone();
+        let mut menu = PopupMenu::new().item(PopupItem::new("home", "Home").checked(current.is_none()));
+        if let Some(current) = &current {
+            menu = menu.item(PopupItem::new("current", current.as_str()).checked(true));
+        }
+        let menu = menu.separator().item(PopupItem::new("choose", "Choose a folder\u{2026}"));
+        tx.popup_menu(menu, "start-folder", move |term: &mut Term, picked, tx| match picked {
+            Some("home") => term.set_start_folder(None),
+            Some("choose") => {
+                let directory = current.map(PathBuf::from);
+                let options =
+                    FileDialogOptions { title: "Choose a start folder".into(), directory, ..FileDialogOptions::default() };
+                tx.open_folder(options, |term: &mut Term, answer, _| match answer {
+                    Ok(Some(path)) => term.set_start_folder(Some(path.to_string_lossy().into_owned())),
+                    Ok(None) => {}
+                    Err(error) => term.page.start_error = Some(format!("The start folder was not changed: {error}")),
+                });
+            }
+            _ => {}
+        });
+    }
+
+    fn set_start_folder(&mut self, folder: Option<String>) {
+        self.page.start_error = None;
+        self.preferences.start_folder = folder;
+        self.preferences.save();
+    }
+}
+
 fn general(term: &Term, k: &Kit) -> Vec<El> {
     let Preferences { alerts_when_needed, alerts_when_done, alerts_for_messages, .. } = term.preferences;
     let needed = switch(k, "alerts-needed", "Alert when one needs you", alerts_when_needed, |term| {
@@ -558,7 +660,7 @@ fn general(term: &Term, k: &Kit) -> Vec<El> {
     if let Some(error) = &term.page.login_error {
         rows.push(problem(k, "login-error", format!("Start at login was not changed: {error}")));
     }
-    let mut sections = vec![section(k, "AI tools", alerts)];
+    let mut sections = vec![section(k, "New terminals", new_terminals(term, k)), section(k, "AI tools", alerts)];
     if cfg!(target_os = "macos") {
         let editors = Editor::installed();
         let names: Vec<&str> = editors.iter().map(|editor| editor.name()).collect();

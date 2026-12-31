@@ -78,6 +78,7 @@ A copy you build yourself opens without the warning.
 
 ## Good to know
 
+- Pick the shell and the folder that new windows start in, in Settings under General.
 - New tabs and splits start in the folder you are in. A split of a terminal that is connected with ssh connects to the same machine.
 - Dragging selects text and copies it. A double click picks a word and a triple click a line. Option selects a rectangle, and Shift selects when a program has the mouse.
 - When an ssh connection is lost, a bar at the bottom of the terminal says so. Cmd+R types the same ssh command again. It also works on a connection that hangs, and asks before it closes one that is open.
@@ -110,13 +111,15 @@ To build it yourself, install [rustup](https://rustup.rs), the Visual Studio C++
 scripts/get-rune.sh && cargo build --release
 ```
 
+Term starts Command Prompt unless you pick another shell, such as Git Bash or PowerShell, in Settings under General.
+
 Shortcuts use Ctrl+Shift in place of Cmd, and Alt in place of Shift or Option. The overlay opens with Ctrl+`, and Ctrl+Shift+` goes to the session that needs you.
 
 The Windows version compiles, but it has not been used on a PC yet. These are missing there:
 
 - "Make room".
 - Opening files with a click.
-- Reading which folder a shell is in. New tabs, layouts and reopened windows start in your home folder.
+- Reading which folder a shell is in. New tabs, splits, layouts and reopened windows all start in the start folder from the settings.
 - Reading which program a shell is running. Term does not notice an ssh connection that you type yourself, does not ask before closing a running program, and loses track of AI tools. Reconnect types its command right away, even while ssh is still open.
 
 ## Decisions

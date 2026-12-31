@@ -44,6 +44,7 @@ pub struct Facts<'a> {
 
 impl Session {
     /// A shell that is starting at home.
+    #[cfg(test)]
     pub fn starting() -> Session {
         Session::starting_in(&std::env::home_dir().unwrap().to_string_lossy())
     }

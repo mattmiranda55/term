@@ -1,12 +1,10 @@
 use std::collections::BTreeSet;
-use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use libghostty_vt::key::Action;
 use libghostty_vt::mouse;
 use libghostty_vt::terminal::CursorStyle;
-use portable_pty::CommandBuilder;
 use rune::{
     Color, Cursor, Drag, El, Family, Ime, InputSource, Key, KeyEvent, Mods, Phase, PointerButton, PointerEvent, TextStyle,
     Tx, Waker, WheelEvent, el, grid, text,
@@ -19,6 +17,7 @@ use crate::machines::{Connection, Machines};
 use crate::search::Finder;
 use crate::session::{Facts, Kind, Session};
 use crate::shell::{self, ProgramStatus, Shell, State, Style};
+use crate::shells;
 use crate::ssh::{self, Target};
 use crate::system;
 use crate::tabs::PaneId;
@@ -39,12 +38,12 @@ pub const CONNECTING: Duration = Duration::from_secs(3);
 const ENDING: Duration = Duration::from_secs(5);
 /// Where ssh's last message can be, above a prompt of two lines.
 const LAST_LINES: usize = 5;
-/// Removes what is typed at the prompt.
-const CLEAR_PROMPT: &str = if cfg!(windows) { "\x1b" } else { "\x15" };
 
 /// One shell and how it is drawn.
 pub struct Pane {
     wake: Waker,
+    /// The program that the user picked as the shell.
+    program: Option<String>,
     pub shell: Option<Shell>,
     pub style: Style,
     size: (u16, u16),
@@ -84,7 +83,7 @@ pub struct Pane {
 /// How a new terminal starts.
 #[derive(Default)]
 pub struct Start {
-    /// Home when there is none.
+    /// The start folder from the settings when there is none.
     pub folder: Option<String>,
     pub connection: Option<Connection>,
 }
@@ -124,13 +123,17 @@ fn font_name(name: &str) -> &'static str {
 }
 
 impl Pane {
-    pub fn new(wake: Waker, style: Style, option_is_alt: bool, start: Start) -> Pane {
-        let Start { folder, connection } = start;
-        // The folder can be gone by now, and a shell cannot start in it then.
-        let folder = folder.filter(|folder| Path::new(folder).is_dir());
-        let session = folder.map_or_else(Session::starting, |folder| Session::starting_in(&folder));
+    pub fn new(
+        wake: Waker,
+        style: Style,
+        option_is_alt: bool,
+        program: Option<String>,
+        folder: &str,
+        connection: Option<Connection>,
+    ) -> Pane {
         Pane {
             wake,
+            program,
             shell: None,
             style,
             size: (0, 0),
@@ -150,7 +153,7 @@ impl Pane {
             lost: None,
             reconnecting_until: None,
             connection,
-            session,
+            session: Session::starting_in(folder),
             is_posed: false,
             #[cfg(test)]
             fake_program: None,
@@ -208,7 +211,7 @@ impl Pane {
             self.type_connection();
             return;
         }
-        let mut command = CommandBuilder::new_default_prog();
+        let mut command = shells::command(self.program.as_deref());
         command.cwd(&self.session.location);
         command.env("TERM", "xterm-256color");
         command.env("COLORTERM", "truecolor");
@@ -245,7 +248,7 @@ impl Pane {
         let Some(shell) = &mut self.shell else { return };
         shell.end_modes(true);
         let connection = self.last_connection.clone().unwrap();
-        shell.text(&format!("{CLEAR_PROMPT}{}\r", connection.command));
+        shell.text(&format!("{}{}\r", shells::clear_prompt(self.program.as_deref()), connection.command));
         self.connection = Some(connection);
         self.connecting_until = Some(Instant::now() + CONNECTING);
         (self.reconnecting_until, self.lost) = (None, None);
@@ -399,7 +402,9 @@ impl Pane {
 
     /// The folder on this machine, even while the terminal is connected to another one.
     pub fn folder(&self) -> Option<String> {
-        let known = || (self.session.kind != Kind::Remote).then(|| self.session.location.clone());
+        // On Windows only the folder that it started in is known, and the user has most likely left that.
+        let is_known = !cfg!(windows) && self.session.kind != Kind::Remote;
+        let known = || is_known.then(|| self.session.location.clone());
         self.shell.as_ref().and_then(Shell::folder).or_else(known)
     }
 
