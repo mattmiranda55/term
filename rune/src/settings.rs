@@ -9,9 +9,11 @@ use rune_kit_core::{
     Slider, Switch,
 };
 
+use crate::alerts;
 use crate::app::Term;
 use crate::commands::{self, Command};
 use crate::icons;
+use crate::preferences::Preferences;
 use crate::system;
 use crate::theme::{CursorShape, Look, THEMES, Theme};
 
@@ -30,6 +32,7 @@ pub struct Page {
     hex: TextEdit,
     login: LoginItemStatus,
     login_error: Option<String>,
+    pub alerts_blocked: bool,
 }
 
 impl Default for Page {
@@ -42,6 +45,7 @@ impl Default for Page {
             hex: TextEdit::new(""),
             login: LoginItemStatus::Disabled,
             login_error: None,
+            alerts_blocked: false,
         }
     }
 }
@@ -94,6 +98,7 @@ impl Term {
         self.is_settings_open = true;
         // Start at login can also be changed in the system's settings, so it is read every time.
         self.page = Page { login: system::login_status(), ..Page::default() };
+        alerts::check_permission(self.app.clone());
         self.app.open_shared_window(spec());
     }
 
@@ -419,6 +424,21 @@ fn overlay(term: &Term, k: &Kit) -> Vec<El> {
 // General
 
 fn general(term: &Term, k: &Kit) -> Vec<El> {
+    let Preferences { alerts_when_needed, alerts_when_done, .. } = term.preferences;
+    let needed = switch(k, "alerts-needed", "When it needs you", alerts_when_needed, |term| {
+        term.preferences.alerts_when_needed ^= true;
+        term.preferences.save();
+    });
+    let done = switch(k, "alerts-done", "When it finishes", alerts_when_done, |term| {
+        term.preferences.alerts_when_done ^= true;
+        term.preferences.save();
+    });
+    let about = "For example, to approve a command. You get no alert for a terminal you are looking at.";
+    let mut alerts = vec![line(k, "When it needs you", about, needed), line(k, "When it finishes", "", done)];
+    if term.page.alerts_blocked && (alerts_when_needed || alerts_when_done) {
+        let open = Button::new("Open System Settings").on_press(|_: &mut Term, _: &mut Tx| system::open_alert_settings());
+        alerts.push(line(k, "Your system is blocking these. Allow Term under Notifications.", "", open.build(k)));
+    }
     let login = switch(k, "login", "Start at login", starts_at_login(term.page.login), Term::toggle_login);
     let about = "Term starts in the background, so the overlay shortcut works right away.";
     let mut rows = vec![line(k, "Start at login", about, login)];
@@ -429,8 +449,9 @@ fn general(term: &Term, k: &Kit) -> Vec<El> {
     if let Some(error) = &term.page.login_error {
         rows.push(problem(k, "login-error", format!("Start at login was not changed: {error}")));
     }
-    vec![section(k, "", rows)]
+    vec![section(k, "Alerts from Claude Code", alerts), section(k, "", rows)]
 }
+
 #[cfg(test)]
 impl Term {
     pub fn picking(&self) -> Option<Part> {

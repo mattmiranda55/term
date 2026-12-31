@@ -25,6 +25,9 @@ open "build/Term Rune.app"
 - Cmd+Ctrl+S shows the sidebar: every session by machine, with buttons to connect to the hosts in `~/.ssh/config` and
   to the machines you add. Right-click a machine for more.
 - Cmd+K jumps to a session or connects to a machine.
+- Ctrl+Shift+` goes to the Claude Code session that most needs you, from any app. A session you are not looking at also
+  sends an alert when it needs you.
+- The icon in the menu bar opens a window, the overlay or the settings.
 - Cmd+, opens the settings: themes, your own colors, font, cursor, how the overlay looks, and start at login.
 - Cmd+Q quits.
 
@@ -51,7 +54,7 @@ cargo run -- --window window-12 --snap ../build/window.png --scene sample --scal
 
 ## Left out
 
-Alerts, tabs in the overlay, its notch shape and the option to make room for it.
+Tabs in the overlay, its notch shape and the option to make room for it.
 
 ## Parts
 

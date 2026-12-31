@@ -14,6 +14,7 @@ use crate::shell::{MOST_WAITING, Shell, Style};
 use crate::theme::Look;
 use crate::pane;
 
+mod alerts;
 mod desk;
 mod input;
 mod machines;

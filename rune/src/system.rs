@@ -69,6 +69,12 @@ pub fn open_login_items(tx: &mut Tx) {
     }
 }
 
+pub fn open_alert_settings() {
+    if rune_notify::open_settings().is_err() {
+        beep();
+    }
+}
+
 pub fn beep() {
     if is_offscreen() {
         return;

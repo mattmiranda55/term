@@ -8,15 +8,26 @@ use crate::pane::{self, PADDING};
 pub const SIZE: (f32, f32) = (650.0, 240.0);
 const CORNER: f32 = 14.0;
 pub const SHORTCUT: &str = "ctrl+`";
+pub const WAITING_SHORTCUT: &str = "ctrl+shift+`";
 
 impl Term {
     /// Opens the overlay, focuses it when another app has the keyboard, or hides it.
     pub fn toggle_overlay(&mut self, tx: &mut Tx) {
         if self.is_overlay_open && self.overlay.is_focused {
+            self.close_overlay();
+        } else {
+            self.open_overlay(tx);
+        }
+    }
+
+    pub fn close_overlay(&mut self) {
+        if self.is_overlay_open {
             self.is_overlay_open = false;
             self.app.close();
-            return;
         }
+    }
+
+    pub fn open_overlay(&mut self, tx: &mut Tx) {
         self.is_overlay_open = true;
         if self.overlay.tabs.is_empty() {
             let tab = self.make_tab();

@@ -24,6 +24,8 @@ pub struct Preferences {
     /// How solid the overlay's background is, from 0 to 1.
     pub opacity: f32,
     pub blurs: bool,
+    pub alerts_when_needed: bool,
+    pub alerts_when_done: bool,
     pub profiles: Vec<Profile>,
     /// The hosts in ~/.ssh/config that the sidebar leaves out.
     pub hidden_hosts: BTreeSet<String>,
@@ -59,6 +61,8 @@ impl Preferences {
             look,
             opacity: store.get("opacity").unwrap_or(0.8),
             blurs: store.get("overlayBlur").unwrap_or(true),
+            alerts_when_needed: store.get("alertsWhenNeeded").unwrap_or(true),
+            alerts_when_done: store.get("alertsWhenDone").unwrap_or(false),
             profiles: profiles
                 .into_iter()
                 .map(|[name, host, user, port]| Profile { name, host, user, port })
@@ -86,7 +90,7 @@ impl Preferences {
     }
 
     fn write(&mut self) -> Result<(), Box<dyn Error>> {
-        let Preferences { store, look, opacity, blurs, profiles, hidden_hosts, frame, error: _ } = self;
+        let Preferences { store, look, opacity, blurs, alerts_when_needed, alerts_when_done, profiles, hidden_hosts, frame, error: _ } = self;
         let profiles: Vec<SavedProfile> =
             profiles.iter().cloned().map(|Profile { name, host, user, port }| [name, host, user, port]).collect();
         let hidden: Vec<String> = hidden_hosts.iter().cloned().collect();
@@ -99,6 +103,8 @@ impl Preferences {
         put(store, "cursorShape", Some(look.cursor_shape.id().to_string()))?;
         put(store, "opacity", Some(*opacity))?;
         put(store, "overlayBlur", Some(*blurs))?;
+        put(store, "alertsWhenNeeded", Some(*alerts_when_needed))?;
+        put(store, "alertsWhenDone", Some(*alerts_when_done))?;
         put(store, "sshProfiles", Some(profiles))?;
         put(store, "hiddenSSHHosts", Some(hidden))?;
         put(store, "windowFrame", *frame)

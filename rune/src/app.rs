@@ -6,9 +6,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rune::{
-    App, AppHandle, AppSpec, CloseResponse, Ime, KeyEvent, QuitResponse, SharedWindowSpec, Titlebar, Tx, WindowHandle,
+    App, AppHandle, AppSpec, CloseResponse, Ime, KeyEvent, QuitResponse, SharedWindowSpec, Titlebar, Tray, Tx,
+    WindowHandle,
 };
 
+use crate::alerts::{Alert, Alerts};
 use crate::commands::{self, Command};
 use crate::drag::{Dragged, Spot};
 use crate::machines::{Connection, Machines};
@@ -49,6 +51,10 @@ pub struct Term {
     /// The sidebar lists the logins that are hidden too.
     pub shows_hidden: bool,
     pub editor: Option<Editor>,
+    pub alerts: Alerts,
+    pub tray: Option<Tray>,
+    /// What the tray menu was last told.
+    pub has_waiting: bool,
     option_is_alt: bool,
     /// The tab that was selected when a drag of it began, while another one shows in its window.
     pub stepped_aside: Option<TabId>,
@@ -78,6 +84,9 @@ impl Term {
             machines,
             shows_hidden: false,
             editor: None,
+            alerts: Alerts::default(),
+            tray: None,
+            has_waiting: false,
             option_is_alt: false,
             stepped_aside: None,
             next_id: 1,
@@ -262,8 +271,13 @@ impl Term {
 
     fn end(&mut self, tab: &Tab) {
         for pane in tab.panes() {
-            self.panes.remove(&pane);
+            self.end_pane(pane);
         }
+    }
+
+    fn end_pane(&mut self, pane: PaneId) {
+        self.panes.remove(&pane);
+        self.alerts.remove(pane);
     }
 
     /// Ends one shell, and closes its tab when it was the last one there.
@@ -277,7 +291,7 @@ impl Term {
             return;
         }
         tab.remove(pane);
-        self.panes.remove(&pane);
+        self.end_pane(pane);
         self.settle();
     }
 
@@ -321,8 +335,56 @@ impl Term {
     pub fn show_pane(&mut self, pane: PaneId, tx: &mut Tx) {
         let Some(key) = self.window_of_pane(pane).map(|window| window.key.clone()) else { return };
         self.focus_pane(pane);
+        if key == OVERLAY {
+            self.open_overlay(tx);
+            return;
+        }
         if !self.window(&key).unwrap().is_focused {
             tx.focus_window(key);
+        }
+        // It stays on top, so it could cover the terminal.
+        self.close_overlay();
+    }
+
+    /// Goes to the session that most needs the user, or to the next one when already there.
+    pub fn show_waiting(&mut self, tx: &mut Tx) {
+        match self.waiting().first() {
+            Some(pane) if !self.panes[pane].is_focused => self.show_pane(*pane, tx),
+            _ => system::beep(),
+        }
+    }
+
+    /// The terminals that the user is looking at.
+    fn seen_panes(&self) -> Vec<PaneId> {
+        let window = self.focused_window().filter(|window| self.is_shown(window));
+        window.and_then(Window::selected_tab).map_or(Vec::new(), Tab::panes)
+    }
+
+    /// Takes back what is no longer news for the terminals in front of the user.
+    fn see_panes(&mut self) {
+        let mut changed = false;
+        for id in self.seen_panes() {
+            changed |= self.panes.get_mut(&id).unwrap().see();
+            self.alerts.remove(id);
+        }
+        if changed {
+            self.refresh_sessions();
+        }
+    }
+
+    /// Tells the user about new statuses in terminals that they are not looking at.
+    fn alert(&mut self, panes: Vec<PaneId>) {
+        let seen = self.seen_panes();
+        for id in panes {
+            self.alerts.remove(id);
+            let session = &self.panes[&id].session;
+            if session.status.is_none() {
+                continue;
+            }
+            self.alerts.ask_for_permission(&self.preferences);
+            if !seen.contains(&id) && let Some(alert) = Alert::new(session, &self.preferences) {
+                self.alerts.show(id, alert);
+            }
         }
     }
 
@@ -377,6 +439,7 @@ impl Term {
             }
         }
         self.update_shown();
+        self.see_panes();
         if self.windows.iter().any(|window| window.new_title(&self.panes).is_some()) {
             self.app.wake();
         }
@@ -415,11 +478,19 @@ impl Term {
             changed = true;
         }
         let mut has_news = false;
-        for pane in self.panes.values_mut() {
-            has_news |= pane.take_news(tx);
+        let mut statuses = Vec::new();
+        for (id, pane) in &mut self.panes {
+            let news = pane.take_news(tx);
+            has_news |= news.session;
+            if news.status {
+                statuses.push(*id);
+            }
         }
         if has_news {
-            changed |= self.refresh_sessions();
+            self.refresh_sessions();
+            self.alert(statuses);
+            self.see_panes();
+            changed = true;
         }
         if self.update_shown() {
             changed = true;
@@ -434,6 +505,7 @@ impl Term {
             self.refresh_after(SIDEBAR_REFRESH);
         }
         self.update_titles(tx);
+        self.update_tray();
         if let Some(at) = self.refresh_at {
             let left = at.saturating_duration_since(Instant::now());
             if left.is_zero() {
@@ -459,6 +531,10 @@ impl Term {
         let mut changed = false;
         for pane in self.panes.values_mut() {
             changed |= pane.refresh_session(|target| self.machines.name(target));
+        }
+        let quiet = self.panes.iter().filter(|(_, pane)| pane.session.status.is_none()).map(|(id, _)| *id);
+        for id in quiet {
+            self.alerts.remove(id);
         }
         if changed {
             self.settle();
@@ -532,9 +608,11 @@ impl Term {
     }
 
     pub fn run_from_menu(&mut self, command: Command, tx: &mut Tx) {
-        if command == Command::Settings {
-            self.show_settings(tx);
-            return;
+        match command {
+            Command::Settings => return self.show_settings(tx),
+            Command::Waiting => return self.show_waiting(tx),
+            Command::Quit => return tx.request_quit(),
+            _ => {}
         }
         match self.focused_window().map(|window| window.key.clone()) {
             Some(key) => self.run(command, &key, tx),
@@ -577,6 +655,7 @@ impl Term {
                     self.select(tab.id);
                 }
             }
+            Command::Waiting => self.show_waiting(tx),
             Command::Settings => self.show_settings(tx),
             Command::Quit => tx.request_quit(),
         }
@@ -761,6 +840,7 @@ pub fn app() -> App<Term> {
         .init(move || Term::new(handle, overlay_handle))
         .on_window(move |handle| *slot.lock().unwrap() = Some(handle.clone()))
         .global_shortcut(overlay::SHORTCUT, Term::toggle_overlay)
+        .global_shortcut(overlay::WAITING_SHORTCUT, Term::show_waiting)
         .on_focus(Term::focus)
         .on_key_up_capture(Term::key_up)
         .on_ime(Term::ime)
@@ -783,6 +863,7 @@ pub fn app() -> App<Term> {
             // With a window open, Rune brings back one that is hidden or minimized.
             term.windows.is_empty()
         })
-        .on_quit_request(Term::quit_request);
+        .on_quit_request(Term::quit_request)
+        .on_quit(|term, _| term.alerts.remove_all());
     if cfg!(target_os = "macos") { commands::menu_items().into_iter().fold(app, App::menu_item) } else { app }
 }

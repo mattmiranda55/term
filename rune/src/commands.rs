@@ -3,6 +3,7 @@
 use rune::{Key, KeyEvent, MenuItem, Tx};
 
 use crate::app::Term;
+use crate::overlay;
 use crate::tabs::Direction;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +24,8 @@ pub enum Command {
     Tab(usize),
     Jump,
     Sidebar,
+    /// Goes to the session that most needs the user.
+    Waiting,
     Settings,
     Quit,
 }
@@ -92,6 +95,7 @@ pub fn menu_items() -> Vec<MenuItem<Term>> {
         item("View", "Show or Hide Sidebar", "cmd+ctrl+s", Command::Sidebar),
         item("View", "Jump to...", "cmd+k", Command::Jump),
         item("Edit", "Clear", "cmd+shift+k", Command::Clear),
+        item("Window", "Go to Waiting Session", overlay::WAITING_SHORTCUT, Command::Waiting),
         item("Window", "Show Previous Tab", "cmd+shift+[", Command::PreviousTab),
         item("Window", "Show Next Tab", "cmd+shift+]", Command::NextTab),
         item("Window", "Focus Split Left", "cmd+option+left", Command::Focus(Direction::Left)),

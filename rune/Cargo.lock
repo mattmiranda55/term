@@ -841,6 +841,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-notify"
+version = "0.0.1"
+dependencies = [
+ "js-sys",
+ "rune-core",
+ "rune-dbus",
+ "rune-objc",
+ "rune-win32",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "rune-objc"
 version = "0.1.0"
 
@@ -1401,6 +1413,7 @@ dependencies = [
  "portable-pty",
  "rune",
  "rune-kit-core",
+ "rune-notify",
  "rune-window",
 ]
 

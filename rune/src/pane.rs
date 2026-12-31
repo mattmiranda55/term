@@ -15,7 +15,7 @@ use crate::keys::{self, Stroke};
 use crate::app::Term;
 use crate::machines::Connection;
 use crate::session::{Facts, Kind, Session};
-use crate::shell::{self, ProgramStatus, Shell, Style};
+use crate::shell::{self, ProgramStatus, Shell, State, Style};
 use crate::ssh::Target;
 use crate::system;
 use crate::tabs::PaneId;
@@ -58,8 +58,18 @@ pub struct Pane {
     connection: Option<Connection>,
     connecting_until: Option<Instant>,
     pub session: Session,
+    #[cfg(test)]
+    pub fake_program: Option<String>,
     /// The rows are older than the screen, because the pane was hidden.
     is_stale: bool,
+}
+
+/// What a program asked for since the last look.
+#[derive(Default)]
+pub struct News {
+    /// The session may have changed.
+    pub session: bool,
+    pub status: bool,
 }
 
 /// The font, its size and the colors as a terminal draws them.
@@ -109,6 +119,8 @@ impl Pane {
             connecting_until: connection.as_ref().map(|_| Instant::now() + CONNECTING),
             connection,
             session: Session::starting(),
+            #[cfg(test)]
+            fake_program: None,
             is_stale: false,
         }
     }
@@ -190,9 +202,9 @@ impl Pane {
         }
     }
 
-    /// Does what programs asked for since the last call. Returns whether the session may have changed.
-    pub fn take_news(&mut self, tx: &mut Tx) -> bool {
-        let Some(shell) = &self.shell else { return false };
+    /// Does what programs asked for since the last call.
+    pub fn take_news(&mut self, tx: &mut Tx) -> News {
+        let Some(shell) = &self.shell else { return News::default() };
         let news = shell.take_news();
         if news.bell {
             system::beep();
@@ -200,7 +212,7 @@ impl Pane {
         if let Some(text) = news.copied {
             tx.copy(text);
         }
-        let changed = news.title.is_some() || news.status.is_some();
+        let mut found = News { session: news.title.is_some() || news.status.is_some(), status: false };
         if let Some(title) = news.title {
             self.title = Some(title);
         }
@@ -208,15 +220,29 @@ impl Pane {
             if status.as_ref().map(|status| status.state) != self.status.as_ref().map(|status| status.state) {
                 self.status_since = Instant::now();
             }
+            found.status = status != self.status;
             self.status = status;
         }
-        changed
+        found
+    }
+
+    /// Finished work is only news until the user has seen it. Returns whether it was.
+    pub fn see(&mut self) -> bool {
+        match &mut self.status {
+            Some(status) if status.state == State::Done => {
+                status.state = State::Idle;
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Looks up what the shell is doing. Returns whether that changed.
     pub fn refresh_session(&mut self, machine_name: impl Fn(&Target) -> String) -> bool {
         let Some(shell) = &self.shell else { return false };
         let program = shell.running_program();
+        #[cfg(test)]
+        let program = program.or(self.fake_program.clone());
         // A program that was killed never took its status back.
         if program.is_none() {
             self.status = None;
