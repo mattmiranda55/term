@@ -65,6 +65,8 @@ $setup = Start-Process build\Term-Setup.exe $quiet -Wait -PassThru
 Check "it installs again over an open Term" ($setup.ExitCode -eq 0)
 Get-Process Term -ErrorAction SilentlyContinue | Stop-Process -Force
 
+# A new user does not always have this key yet.
+if (-not (Test-Path $run)) { New-Item $run | Out-Null }
 New-ItemProperty $run -Name Term -Value $app -Force | Out-Null
 Start-Process "$env:LOCALAPPDATA\Programs\Term\unins000.exe" $quiet -Wait
 # The uninstaller goes on for a moment as a copy of itself.
