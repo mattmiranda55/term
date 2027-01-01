@@ -1,6 +1,6 @@
 # Results
 
-Term in these results is the Swift version, which is on the `swift-app` branch.
+Term in these results is the Swift version, which Term no longer uses. Its last commit is `e84f100`.
 
 MacBook Air, Apple M5, macOS 27.3.1, plugged in, Low Power Mode off. Both windows were 80x25 on the same display, in Paper Mono 13.
 
