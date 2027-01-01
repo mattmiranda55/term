@@ -164,11 +164,9 @@ Start-Sleep 6
 Picture "10-setup"
 (New-Object -ComObject WScript.Shell).AppActivate("Setup - Term") | Out-Null
 Start-Sleep 1
-Press '%n'
-Picture "11-setup-ready"
 Press '%i'
 Start-Sleep 8
-Picture "12-setup-done"
+Picture "11-setup-done"
 Press '%f'
 Check "the installer finishes with its window" ($setup.WaitForExit(20000) -and $setup.ExitCode -eq 0)
 Check "the boxes start with what is set" ((Test-Path $desktop) -and -not (Starts-At-Login))

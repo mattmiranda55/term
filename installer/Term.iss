@@ -18,6 +18,8 @@ PrivilegesRequired=lowest
 DefaultDirName={userpf}\Term
 DisableDirPage=yes
 DisableProgramGroupPage=yes
+; It would only repeat the two boxes.
+DisableReadyPage=yes
 ; Also Windows on Arm, which runs x64 apps.
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -27,6 +29,7 @@ WizardStyle=modern
 ; Drawn by scripts/build-backgrounds.swift. With a picture, Setup looks the same in a light and a dark Windows.
 WizardBackImageFile=background.png
 WizardSmallImageFile=..\docs\icon.png
+WizardImageFile=..\docs\icon.png
 ; The boxes show what is set now instead, because Term can change it too.
 UsePreviousTasks=no
 SetupIconFile=..\icon\AppIcon.ico
