@@ -6,6 +6,7 @@ use crate::app::Term;
 use crate::commands::Command;
 use crate::drag::{self, Dragged, Spot};
 use crate::icons;
+use crate::release::Release;
 use crate::shell::ProgramStatus;
 use crate::tabs::{Tab, tab_widths};
 use crate::window::{TITLE_BAR, Window};
@@ -119,12 +120,28 @@ pub fn view(term: &Term, window: &Window, cx: &mut Cx<Term>) -> El {
         // The sidebar lists the same sessions as the tabs, so only one of them shows.
         .child(if window.has_sidebar { el().grow(1.0) } else { tabs(term, window, cx.accent()) })
         .child(el().w(8.0).shrink_by(0.0))
+        .children(term.updates.found.as_ref().map(|release| update_button(term, release, cx.accent())))
         .child(
             top_button(term, window, "open-jump", "Jump to a Session or Machine", Command::Jump, icon(&icons::SEARCH, 13.0))
                 .child(text(if cfg!(target_os = "macos") { "\u{2318}K" } else { "Ctrl+Shift+K" })
                     .font(detail_font())
                     .color(term.colors.secondary_text)),
         )
+}
+
+fn update_button(term: &Term, release: &Release, accent: Color) -> El {
+    let help = format!("Update to Term {}", release.version);
+    let button = row().key("update").h(TITLE_BAR - 2.0 * INSET).px(8.0).center().shrink_by(0.0).radius(6.0).no_window_drag();
+    let name = |name: &str| text(name).font(name_font());
+    if term.updates.is_installing {
+        return button.child(name("Updating\u{2026}").color(term.colors.secondary_text));
+    }
+    button
+        .hover_fill(term.colors.panel)
+        .label(&help)
+        .help(&help)
+        .on_press(Term::offer_update)
+        .child(name("Update").color(accent))
 }
 
 fn top_button(term: &Term, window: &Window, key: &str, label: &str, command: Command, symbol: El) -> El {

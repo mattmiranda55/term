@@ -772,6 +772,12 @@ fn general(term: &Term, k: &Kit) -> Vec<El> {
     if let Some(error) = &term.page.login_error {
         rows.push(problem(k, "login-error", format!("Start at login was not changed: {error}")));
     }
+    let updates = switch(k, "updates", "Look for updates", term.preferences.checks_for_updates, |term| {
+        term.preferences.checks_for_updates ^= true;
+        term.preferences.save();
+    });
+    let about = "When Term starts and once a day. Term asks before it installs one.";
+    rows.push(line(k, "Look for updates", about, updates));
     let mut sections = vec![
         section(k, "New terminals", new_terminals(term, k)),
         section(k, "AI tools", alerts),

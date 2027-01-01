@@ -26,6 +26,7 @@ mod preferences;
 mod process;
 mod recall;
 mod reconnect;
+mod release;
 mod reports;
 mod resume;
 mod saved;
@@ -67,7 +68,8 @@ fn main() {
         let _ = tx;
         if !system::is_offscreen() {
             system::watch_apps(handle.clone());
-            term.tray = Some(tray::new(handle));
+            term.tray = Some(tray::new(handle.clone()));
+            update::watch(handle);
         }
         term.recover_windows();
         if !is_login {

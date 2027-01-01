@@ -9,7 +9,9 @@ use rune_update::packaging::manifest::{
 };
 use rune_update::transport::{HttpRequest, HttpResponse, Transport, TransportError};
 
-use crate::update::{APP, ARTIFACT, CHANNEL, Source};
+use super::desk::Desk;
+use crate::release::{APP, ARTIFACT, CHANNEL, Release, Source};
+use crate::system::tests::asked;
 
 const MANIFEST: &str = "https://example.com/latest.json";
 const DOWNLOAD: &str = "https://example.com/v2/download";
@@ -104,6 +106,40 @@ fn a_download_that_was_changed_is_refused() {
         assert!(update.download(&web, &folder).is_err());
         fs::remove_dir_all(folder).unwrap();
     }
+}
+
+fn release() -> Release {
+    let key = generate_keypair().unwrap();
+    source(&key).find(&web(manifest("2.0.0", b"new", Some(&key)), b"new"), "1.0.0").unwrap().unwrap()
+}
+
+#[test]
+fn a_found_update_shows_a_button_that_asks() {
+    let mut desk = Desk::new();
+    assert!(!desk.has("update"));
+    desk.runtime.update(|term, tx| term.checked(Ok(Some(release())), false, tx));
+    desk.settle();
+    assert!(asked().is_empty());
+    assert_eq!(desk.runtime.state.tray_shows.update.as_deref(), Some("2.0.0"));
+    desk.click_on("update");
+    // A test does not run as an installed app.
+    let detail = "This copy of Term cannot update itself. You can download the new one from GitHub.";
+    assert_eq!(asked(), [format!("Term 2.0.0 is out | {detail} | Open Download Page")]);
+    assert!(desk.has("update"));
+}
+
+#[test]
+fn a_failed_check_keeps_the_update_that_was_found() {
+    let mut desk = Desk::new();
+    desk.runtime.update(|term, tx| {
+        term.checked(Ok(Some(release())), false, tx);
+        term.checked(Err("no connection".into()), false, tx);
+    });
+    desk.settle();
+    assert!(desk.has("update"));
+    desk.runtime.update(|term, tx| term.checked(Ok(None), false, tx));
+    desk.settle();
+    assert!(!desk.has("update"));
 }
 
 #[cfg(target_os = "macos")]

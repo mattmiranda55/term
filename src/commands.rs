@@ -129,6 +129,7 @@ pub fn menu_items() -> Vec<MenuItem<Term>> {
     let settings = MenuItem::with_action("Settings...", |term: &mut Term, tx: &mut Tx| term.show_settings(tx));
     vec![
         settings.key_equivalent("cmd+,".parse().unwrap()).keys_first(),
+        MenuItem::with_action("Check for Updates...", |term: &mut Term, tx: &mut Tx| term.show_update(tx)),
         item("Shell", "New Window", "cmd+n", Command::NewWindow),
         item("Shell", "New Tab", "cmd+t", Command::NewTab),
         MenuItem::separator().menu("Shell"),

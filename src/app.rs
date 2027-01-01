@@ -28,6 +28,8 @@ use crate::sidebar::{self, Editor};
 use crate::system;
 use crate::tabs::{Direction, PaneId, Rect, Tab, TabId};
 use crate::theme::Colors;
+use crate::tray;
+use crate::update::Updates;
 use crate::window::{self, Window};
 
 /// The overlay is the app's first window, which Rune calls this.
@@ -68,7 +70,8 @@ pub struct Term {
     pub alerts: Alerts,
     pub tray: Option<Tray>,
     /// What the tray menu was last told.
-    pub has_waiting: bool,
+    pub tray_shows: tray::Shown,
+    pub updates: Updates,
     option_is_alt: bool,
     /// The tab that was selected when a drag of it began, while another one shows in its window.
     pub stepped_aside: Option<TabId>,
@@ -113,7 +116,8 @@ impl Term {
             editor: None,
             alerts: Alerts::default(),
             tray: None,
-            has_waiting: false,
+            tray_shows: tray::Shown::default(),
+            updates: Updates::default(),
             option_is_alt: false,
             stepped_aside: None,
             last_find: String::new(),
@@ -906,13 +910,14 @@ impl Term {
 
     fn quit_request(&mut self, _: &mut Tx) -> QuitResponse {
         let panes: Vec<PaneId> = self.panes.keys().copied().collect();
-        let Some((names, is)) = self.running(&panes) else { return QuitResponse::Quit };
-        let question = format!("Quit Term while {names} {is} running?");
-        if system::confirm(&question, &format!("Quitting ends {names} and closes every shell."), "Quit") {
-            QuitResponse::Quit
-        } else {
-            QuitResponse::Defer
+        if let Some((names, is)) = self.running(&panes) {
+            let question = format!("Quit Term while {names} {is} running?");
+            if !system::confirm(&question, &format!("Quitting ends {names} and closes every shell."), "Quit") {
+                self.postpone_update();
+                return QuitResponse::Defer;
+            }
         }
+        if self.finish_update() { QuitResponse::Quit } else { QuitResponse::Defer }
     }
 
     // Drops

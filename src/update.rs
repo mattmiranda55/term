@@ -1,120 +1,190 @@
-//! Finds a newer release of Term on GitHub, checks that it was signed with Term's own key, and installs it.
+//! Looks for updates, offers them in every window, and installs them while Term quits.
 
-use std::error::Error;
-use std::fs::{self, File};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, SystemTime};
 
-use rune_update::feed::{CheckCtx, Feed, FeedOutcome, StaticJsonFeed};
-use rune_update::model::{BuildChannel, InstallKind, Payload, TargetArch, TargetOs, TargetPlatform};
-use rune_update::transport::{HttpRequest, Transport, copy_verified};
-use rune_update::trust::{TargetSigningMeta, TrustPolicy};
+use rune::{AppHandle, Tx};
+use rune_update::transport::UreqTransport;
 
-type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
+use crate::app::Term;
+use crate::release::{Release, Result, Source};
+use crate::system;
 
-/// scripts/publish.sh adds this file to every release. It says what the newest version is, and has its signatures.
-const MANIFEST: &str = "https://github.com/mattmiranda55/term/releases/latest/download/latest.json";
-/// scripts/make-update-key.sh fills this in. Term looks for no updates while it is empty.
-const KEY: &str = include_str!("../update-key.pub");
+const PAGE: &str = "https://github.com/mattmiranda55/term/releases/latest";
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// What the signatures are made for. scripts/publish.sh uses the same names.
-pub const APP: &str = "term";
-pub const ARTIFACT: &str = "app";
-pub const CHANNEL: &str = "stable";
-
-/// Where updates come from, and the key that they must be signed with.
-pub struct Source {
-    pub manifest: String,
-    pub key: [u8; 32],
+#[derive(Default)]
+pub struct Updates {
+    pub found: Option<Release>,
+    /// From the user's yes until Term quits.
+    pub is_installing: bool,
+    /// What is left to do once Term may quit.
+    ready: Option<Ready>,
 }
 
-/// A newer version whose signature was right.
-#[derive(Debug)]
-pub struct Update {
-    pub version: String,
-    payload: Payload,
+struct Ready {
+    /// The copy of Term to replace.
+    app: PathBuf,
+    /// The unpacked app, or the installer on Windows.
+    new: PathBuf,
 }
 
-impl Source {
-    /// None while Term has no key yet.
-    pub fn official() -> Option<Source> {
-        Some(Source { manifest: MANIFEST.to_string(), key: read_key(KEY)? })
-    }
-
-    /// The newest release, when it is newer than `current`.
-    pub fn find(&self, web: &dyn Transport, current: &str) -> Result<Option<Update>> {
-        let platform = platform();
-        let context = CheckCtx {
-            transport: web,
-            platform,
-            current_version: current,
-            installed_sha256: None,
-            build_channel: BuildChannel::Stable,
-            feed_channel: CHANNEL,
-            rollout_bucket: 0,
-            preferred_targets: &[],
-            cache: None,
-        };
-        let feed = StaticJsonFeed::new(&self.manifest).with_expected_identity(APP, ARTIFACT, CHANNEL);
-        let FeedOutcome::Available(found) = feed.check(&context)? else { return Ok(None) };
-        let (version, payload) = (found.offer.version, found.offer.payload.ok_or("the release has no download")?);
-        let signed = TargetSigningMeta {
-            app: APP,
-            artifact: ARTIFACT,
-            channel: CHANNEL,
-            sequence: found.offer.sequence.ok_or("the release has no number")?,
-            version: &version,
-            target_key: platform.target_key(),
-            size: payload.size,
-            checksum: payload.checksum,
-        };
-        // By default, this refuses a release without a signature.
-        let trust = TrustPolicy { ed25519_public_keys: vec![self.key], ..TrustPolicy::default() };
-        trust.verify_target(signed, payload.signature.as_deref(), None)?;
-        Ok(Some(Update { version, payload }))
-    }
-}
-
-/// 64 hexadecimal digits.
-fn read_key(text: &str) -> Option<[u8; 32]> {
-    let text = text.trim();
-    if text.is_empty() {
-        return None;
-    }
-    let digits = text.as_bytes().chunks(2).map(|pair| u8::from_str_radix(str::from_utf8(pair).unwrap(), 16).unwrap());
-    Some(digits.collect::<Vec<u8>>().try_into().expect("update-key.pub has a key of the wrong length"))
-}
-
-fn platform() -> TargetPlatform {
-    let arch = if cfg!(target_arch = "aarch64") { TargetArch::Aarch64 } else { TargetArch::X86_64 };
-    if cfg!(target_os = "macos") {
-        TargetPlatform { os: TargetOs::Macos, arch, install: InstallKind::MacosApp }
-    } else {
-        TargetPlatform { os: TargetOs::Windows, arch, install: InstallKind::WindowsBundle }
-    }
-}
-
-impl Update {
-    /// Saves the download in an empty folder. Fails when it is not exactly what was signed.
-    pub fn download(&self, web: &dyn Transport, folder: &Path) -> Result<PathBuf> {
-        let request = HttpRequest { url: self.payload.url.clone(), headers: Vec::new(), timeout: None };
-        let response = web.get(&request)?;
-        if response.status != 200 {
-            return Err(format!("GitHub answered with status {}", response.status).into());
+/// Looks for updates now and once a day, when the user wants that.
+pub fn watch(app: AppHandle<Term>) {
+    std::thread::spawn(move || {
+        loop {
+            app.update(|term, _| {
+                if term.preferences.checks_for_updates {
+                    term.check_for_updates(false);
+                }
+            });
+            // A thread does not count the time that the computer sleeps, so this looks at the clock.
+            let last = SystemTime::now();
+            while last.elapsed().is_ok_and(|passed| passed < DAY) {
+                std::thread::sleep(DAY / 24);
+            }
         }
-        if folder.exists() {
-            fs::remove_dir_all(folder)?;
+    });
+}
+
+fn download_folder() -> PathBuf {
+    std::env::temp_dir().join("term-update")
+}
+
+impl Term {
+    /// Says what came out of it only when the user asked.
+    fn check_for_updates(&mut self, asked: bool) {
+        if self.updates.is_installing {
+            return;
         }
-        fs::create_dir_all(folder)?;
-        let place = folder.join(if cfg!(windows) { "Term-Setup.exe" } else { "Term.zip" });
-        copy_verified(response.body, &mut File::create(&place)?, self.payload.size, self.payload.checksum, |_, _| {})?;
-        Ok(place)
+        let app = self.app.clone();
+        std::thread::spawn(move || {
+            let found = Source::official().and_then(|source| source.find(&UreqTransport::new(), env!("CARGO_PKG_VERSION")));
+            app.update(move |term, tx| term.checked(found, asked, tx));
+        });
+    }
+
+    pub fn checked(&mut self, found: Result<Option<Release>>, asked: bool, tx: &mut Tx) {
+        match found {
+            Ok(found) => {
+                let is_new = found.is_some();
+                self.updates.found = found;
+                self.update_tray();
+                if asked && is_new {
+                    self.offer_update(tx);
+                } else if asked {
+                    system::tell("Term is up to date", &format!("{} is the newest version.", env!("CARGO_PKG_VERSION")));
+                }
+            }
+            Err(error) if asked => system::tell("Term could not look for updates", &error.to_string()),
+            // Most likely there is no connection. The next time is soon enough.
+            Err(_) => {}
+        }
+    }
+
+    /// What the menu does: offers the update that was found, or else looks for one.
+    pub fn show_update(&mut self, tx: &mut Tx) {
+        if self.updates.found.is_some() { self.offer_update(tx) } else { self.check_for_updates(true) }
+    }
+
+    /// Asks before it installs anything.
+    pub fn offer_update(&mut self, tx: &mut Tx) {
+        let Some(release) = self.updates.found.clone().filter(|_| !self.updates.is_installing) else { return };
+        let Some(app) = installed() else {
+            let question = format!("Term {} is out", release.version);
+            let detail = "This copy of Term cannot update itself. You can download the new one from GitHub.";
+            if system::ask(&question, detail, "Open Download Page", "Not Now") && tx.open_url(PAGE).is_err() {
+                system::beep();
+            }
+            return;
+        };
+        let question = format!("Install Term {}?", release.version);
+        let detail = "Term closes and opens again with the same windows and tabs. Programs that are running end.";
+        if !system::ask(&question, detail, "Install", "Not Now") {
+            return;
+        }
+        self.updates.is_installing = true;
+        self.update_tray();
+        let handle = self.app.clone();
+        std::thread::spawn(move || {
+            let ready = prepare(&release, app);
+            handle.update(move |term, tx| match ready {
+                Ok(ready) => {
+                    term.updates.ready = Some(ready);
+                    tx.request_quit();
+                }
+                Err(error) => {
+                    term.cancel_update();
+                    system::tell("The update was not installed", &error.to_string());
+                }
+            });
+        });
+    }
+
+    /// The button offers the update again.
+    fn cancel_update(&mut self) {
+        self.updates.is_installing = false;
+        self.update_tray();
+    }
+
+    /// Runs when the user does not want to quit. An update that is still downloading goes on.
+    pub fn postpone_update(&mut self) {
+        if let Some(ready) = self.updates.ready.take() {
+            ready.discard();
+            self.cancel_update();
+        }
+    }
+
+    /// Runs when nothing keeps Term from quitting. Returns whether it still may.
+    pub fn finish_update(&mut self) -> bool {
+        let Some(ready) = self.updates.ready.take() else { return true };
+        let Err(error) = ready.install() else { return true };
+        self.cancel_update();
+        system::tell("The update was not installed", &error.to_string());
+        false
+    }
+}
+
+/// Downloads the release and does everything that can be done before Term quits.
+fn prepare(release: &Release, app: PathBuf) -> Result<Ready> {
+    let download = release.download(&UreqTransport::new(), &download_folder())?;
+    #[cfg(target_os = "macos")]
+    let new = {
+        let new = unpack(&download, &app);
+        let _ = fs::remove_dir_all(download_folder());
+        new?
+    };
+    #[cfg(windows)]
+    let new = download;
+    Ok(Ready { app, new })
+}
+
+impl Ready {
+    #[cfg(target_os = "macos")]
+    fn install(&self) -> Result<()> {
+        replace(&self.app, &self.new)?;
+        Ok(crate::move_app::open_after_quitting(&self.app)?)
+    }
+
+    /// The installer waits until Term has quit, and opens it again.
+    #[cfg(windows)]
+    fn install(&self) -> Result<()> {
+        let wait = format!("/UPDATE={}", std::process::id());
+        Command::new(&self.new).args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", &wait]).spawn()?;
+        Ok(())
+    }
+
+    /// Both are alone in a folder that was made for them.
+    fn discard(&self) {
+        let _ = fs::remove_dir_all(self.new.parent().unwrap());
     }
 }
 
 /// The installed copy of Term that is running. None when it cannot replace itself: then it does not run as an app, or
 /// was not installed, or is in a folder that it may not change.
-pub fn installed() -> Option<PathBuf> {
+fn installed() -> Option<PathBuf> {
     let program = std::env::current_exe().ok()?;
     #[cfg(target_os = "macos")]
     {
@@ -128,7 +198,10 @@ pub fn installed() -> Option<PathBuf> {
 /// Unpacks the download next to the app, so that nothing of the app changes before all of it is there.
 #[cfg(target_os = "macos")]
 pub fn unpack(download: &Path, app: &Path) -> Result<PathBuf> {
-    let folder = app.with_file_name(format!(".Term-update-{}", std::process::id()));
+    let folder = app.with_file_name(".Term-update");
+    if folder.exists() {
+        fs::remove_dir_all(&folder)?;
+    }
     let new = folder.join("Term.app");
     let unpacked = run(Command::new("/usr/bin/ditto").args(["-x", "-k"]).arg(download).arg(&folder))
         .and_then(|()| run(Command::new("/usr/bin/codesign").args(["--verify", "--strict"]).arg(&new)));
@@ -159,12 +232,4 @@ pub fn replace(app: &Path, new: &Path) -> Result<()> {
 fn run(command: &mut Command) -> Result<()> {
     let output = command.output()?;
     if output.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&output.stderr).trim().into()) }
-}
-
-/// The installer waits until Term has quit, and opens it again.
-#[cfg(windows)]
-pub fn start_installer(download: &Path) -> Result<()> {
-    let wait = format!("/UPDATE={}", std::process::id());
-    Command::new(download).args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", &wait]).spawn()?;
-    Ok(())
 }

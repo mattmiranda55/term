@@ -43,11 +43,10 @@ pub fn ask(question: &str, detail: &str, action: &str, other: &str) -> bool {
     }
 }
 
-/// Shows why something did not work.
-#[cfg(target_os = "macos")]
+/// Shows a message with only an OK button.
 pub fn tell(what: &str, why: &str) {
     if !is_offscreen() {
-        rune::MessageDialog::warning(what).detail(why).show();
+        rune::MessageDialog::info(what).title("Term").detail(why).show();
     }
 }
 

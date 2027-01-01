@@ -191,7 +191,7 @@ fn waiting_sessions_are_visited_in_order() {
     report(&mut desk, panes[1], "blocked", "");
     report(&mut desk, panes[0], "blocked", "");
     assert_eq!(desk.runtime.state.waiting(), [panes[1], panes[0], panes[2]]);
-    assert!(desk.runtime.state.has_waiting);
+    assert!(desk.runtime.state.tray_shows.has_waiting);
     let mut visited = Vec::new();
     for _ in 0..4 {
         desk.runtime.update(|term, tx| term.show_waiting(tx));

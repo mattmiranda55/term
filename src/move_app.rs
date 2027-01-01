@@ -97,7 +97,7 @@ fn folder_name(app: &Path) -> String {
     name.unwrap_or_else(|| "its folder".to_string())
 }
 
-fn open_after_quitting(app: &Path) -> Result<()> {
+pub fn open_after_quitting(app: &Path) -> Result<()> {
     const SCRIPT: &str = r#"while kill -0 "$1" 2>/dev/null; do sleep 0.1; done; exec /usr/bin/open "$2""#;
     let process = std::process::id().to_string();
     Command::new("/bin/sh").args(["-c", SCRIPT, "sh", &process]).arg(app).spawn().map(|_| ())
