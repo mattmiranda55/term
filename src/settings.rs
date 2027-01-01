@@ -21,6 +21,7 @@ use crate::layout::Edge;
 use crate::layouts;
 use crate::pane;
 use crate::preferences::Preferences;
+use crate::reports;
 use crate::shells;
 use crate::system;
 use crate::templates::Template;
@@ -49,6 +50,7 @@ pub struct Page {
     start_error: Option<String>,
     /// Why the alerts for long commands were not changed.
     pub reports_error: Option<String>,
+    pub reports_question: Option<reports::Question>,
     pub alerts_blocked: bool,
     can_move_windows: bool,
     /// The fields for each template's short name and command.
@@ -67,6 +69,7 @@ impl Default for Page {
             login_error: None,
             start_error: None,
             reports_error: None,
+            reports_question: None,
             alerts_blocked: false,
             can_move_windows: system::can_move_windows(),
             templates: Vec::new(),
@@ -225,6 +228,7 @@ pub fn view(term: &Term, cx: &mut Cx<Term>) -> El {
         TEMPLATES => command_templates(term, k),
         _ => general(term, k),
     };
+    reports::question(term, k, &mut layer);
     let tabs = SegmentedControl::new(&["Appearance", "Overlay", "Layouts", "Templates", "General"], Some(term.page.tab))
         .key("tabs")
         .label("Settings")
@@ -743,8 +747,8 @@ fn general(term: &Term, k: &Kit) -> Vec<El> {
     ];
     let name = "Alert when a long command finishes";
     let commands = switch(k, "alerts-commands", name, alerts_for_commands, Term::toggle_command_alerts);
-    let about = "For commands that ran longer than 30 seconds in a terminal you are not looking at. \
-                 zsh and bash need a few lines in their setup for this, and Term asks before it adds them.";
+    let about = "For commands that ran longer than 30 seconds in a terminal you are not looking at. In zsh and bash \
+                 this needs a few lines in your setup. Term shows them to you and asks first. Applies to new terminals.";
     let mut commands = vec![line(k, name, about, commands)];
     if let Some(error) = &term.page.reports_error {
         commands.push(problem(k, "reports-error", error.clone()));

@@ -7,9 +7,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use portable_pty::CommandBuilder;
+use rune::Key;
 
 use super::desk::Desk;
 use crate::reports::{Setup, Support, Watch, support};
+use crate::settings;
 use crate::shell::{Finished, Shell, State};
 use crate::system;
 use crate::tabs::PaneId;
@@ -103,20 +105,34 @@ fn the_users_file_changes_only_after_asking() {
     let setup = setup("/bin/zsh", &home);
     fs::write(&setup.file, "alias a=b").unwrap();
     let mut desk = Desk::new();
-    let mut toggle = |answer: bool| {
-        system::tests::answer_with(answer);
+    desk.press(Key::Command(','), false, false);
+    desk.key = settings::KEY.to_string();
+    desk.runtime.state.page.show_tab(4);
+    let toggle = |desk: &mut Desk, buttons: &[&str]| {
         let support = Support::Lines(setup.clone());
         desk.runtime.update(|term, _| term.change_command_alerts(support).unwrap());
-        (desk.runtime.state.preferences.alerts_for_commands, system::tests::asked().len())
+        for button in buttons {
+            desk.settle();
+            desk.click_on(button);
+        }
+        desk.settle();
+        assert!(!desk.has("add-lines"));
+        desk.runtime.state.preferences.alerts_for_commands
     };
     let read = || fs::read_to_string(&setup.file).unwrap();
-    assert_eq!((toggle(false), read()), ((false, 1), "alias a=b".to_string()));
-    assert_eq!((toggle(true), read()), ((true, 1), format!("alias a=b\n\n{}", setup.lines)));
+    assert!(!toggle(&mut desk, &["show-lines", "cancel"]));
+    assert_eq!(read(), "alias a=b");
+    assert!(toggle(&mut desk, &["add-lines"]));
+    assert_eq!(read(), format!("alias a=b\n\n{}", setup.lines));
     // Turned off, and the lines stay.
-    assert_eq!((toggle(false), setup.is_done()), ((false, 1), Ok(true)));
-    assert_eq!(toggle(true), (true, 0), "there is nothing to add");
+    system::tests::answer_with(false);
+    assert_eq!((toggle(&mut desk, &[]), setup.is_done()), (false, Ok(true)));
+    assert!(toggle(&mut desk, &[]), "there is nothing to add");
     fs::write(&setup.file, format!("{}\nalias c=d\n", read())).unwrap();
-    assert_eq!((toggle(true), read()), ((false, 1), "alias a=b\n\nalias c=d\n".to_string()));
+    system::tests::answer_with(true);
+    assert!(!toggle(&mut desk, &[]));
+    assert_eq!(read(), "alias a=b\n\nalias c=d\n");
+    assert_eq!(system::tests::asked().len(), 2);
 }
 
 #[test]

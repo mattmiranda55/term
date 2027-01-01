@@ -1097,6 +1097,16 @@ pub fn app() -> App<Term> {
                 term.page.alerts_blocked = true;
                 term.page.show_tab(4);
             }),
+            ("zsh-question", |term| {
+                crate::sample(term);
+                term.page.show_tab(4);
+                term.page.reports_question = Some(crate::reports::Question::sample(false));
+            }),
+            ("zsh-lines", |term| {
+                crate::sample(term);
+                term.page.show_tab(4);
+                term.page.reports_question = Some(crate::reports::Question::sample(true));
+            }),
         ],
         ..AppSpec::new(system::APP_NAME, overlay::SIZE, || unreachable!(), overlay::view)
     })

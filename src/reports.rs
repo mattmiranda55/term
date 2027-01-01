@@ -7,7 +7,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
+use rune::{El, ScrollSpec, Tx, col, el, row, text};
+use rune_kit_core::{Button, ButtonVariant, Dialog, Kit};
+
 use crate::app::Term;
+use crate::jump::THIS_MACHINE;
+use crate::pane;
 use crate::process::Watched;
 use crate::shell::{Finished, LONG_COMMAND, Shell};
 use crate::shells;
@@ -31,6 +36,12 @@ pub enum Support {
     /// Nothing. The shell tells about its commands on its own, or Term watches its programs.
     Nothing,
     Lines(Setup),
+}
+
+/// The question before Term changes the user's file.
+pub struct Question {
+    setup: Setup,
+    shows_lines: bool,
 }
 
 /// The program in a shell that does not tell about its commands.
@@ -112,6 +123,12 @@ impl Setup {
         Ok(self.read()?.contains(FIRST))
     }
 
+    /// The file as the user would write it.
+    fn name(&self) -> String {
+        let inside = std::env::home_dir().and_then(|home| self.file.strip_prefix(home).ok().map(Path::to_path_buf));
+        inside.map_or_else(|| self.file.display().to_string(), |inside| format!("~/{}", inside.display()))
+    }
+
     /// Adds to the end of the file, and leaves the rest of it as it is.
     pub fn add(&self) -> Result<(), String> {
         let text = self.read()?;
@@ -155,16 +172,11 @@ impl Term {
         let turns_on = !self.preferences.alerts_for_commands;
         match support {
             Support::Lines(setup) if turns_on && !setup.is_done()? => {
-                let question = format!("Add a few lines to {}?", setup.file.display());
-                let detail = "They tell Term when a command starts and ends. Nothing else in the file changes, and \
-                              turning this off removes them. It works in terminals that you open from now on.";
-                if !system::confirm(&question, detail, "Add") {
-                    return Ok(());
-                }
-                setup.add()?;
+                self.page.reports_question = Some(Question { setup, shows_lines: false });
+                return Ok(());
             }
             Support::Lines(setup) if !turns_on && setup.is_done()? => {
-                let question = format!("Remove Term's lines from {}?", setup.file.display());
+                let question = format!("Remove Term's lines from {}?", setup.name());
                 if system::confirm(&question, "The alerts are off either way.", "Remove") {
                     self.preferences.alerts_for_commands = false;
                     return setup.remove();
@@ -175,5 +187,80 @@ impl Term {
         self.preferences.alerts_for_commands = turns_on;
         self.alerts.ask_for_permission(&self.preferences);
         Ok(())
+    }
+
+    fn add_lines(&mut self) {
+        let Some(Question { setup, .. }) = self.page.reports_question.take() else { return };
+        match setup.add() {
+            Ok(()) => {
+                self.preferences.alerts_for_commands = true;
+                self.preferences.save();
+                self.alerts.ask_for_permission(&self.preferences);
+            }
+            Err(error) => self.page.reports_error = Some(error),
+        }
+    }
+}
+
+/// Asks whether Term can add its lines, over the settings.
+pub fn question(term: &Term, k: &Kit, layer: &mut Vec<El>) {
+    let Some(Question { setup, shows_lines }) = &term.page.reports_question else { return };
+    let shell = if setup.lines == ZSH { "zsh" } else { "bash" };
+    let why = format!("{shell} doesn't tell Term when a command ends. These lines do that, and only inside Term.");
+    let promises = [
+        format!("Nothing you type leaves {}.", THIS_MACHINE.replace("This", "this")),
+        "The rest of the file stays as it is.".to_string(),
+        "Turning this off takes them out.".to_string(),
+    ];
+    let words = |words: &str| text(words).font(k.ty.ui).color(k.c.text_base).wrap();
+    let promises = promises.iter().map(|promise| {
+        row().w_full().gap(8.0).child(words("\u{2022}").a11y_hidden()).child(words(promise).grow(1.0).min_w(0.0))
+    });
+    let mut body = col()
+        .w_full()
+        .px(16.0)
+        .pb(16.0)
+        .gap(12.0)
+        .child(words(&why).w_full())
+        .child(col().w_full().gap(4.0).children(promises));
+    if *shows_lines {
+        let lines = text(setup.lines.trim_end()).font(pane::fixed_font(&term.preferences.look, 10.5)).color(k.c.text_base);
+        let lines = el().w_full().padding(10.0).child(lines.wrap().w_full());
+        let lines = col().key("lines").w_full().max_h(250.0).radius(8.0).fill(k.c.page).scroll(ScrollSpec::default()).child(lines);
+        body = body.child(lines);
+    }
+    let show = Button::new(if *shows_lines { "Hide Lines" } else { "Show Lines" }).on_press(|term: &mut Term, _: &mut Tx| {
+        if let Some(question) = &mut term.page.reports_question {
+            question.shows_lines ^= true;
+        }
+    });
+    let cancel = Button::new("Cancel")
+        .variant(ButtonVariant::Ghost)
+        .on_press(|term: &mut Term, _: &mut Tx| term.page.reports_question = None);
+    let add = Button::new("Add Lines").on_press(|term: &mut Term, _: &mut Tx| term.add_lines());
+    let buttons = row()
+        .w_full()
+        .px(16.0)
+        .pb(16.0)
+        .gap(8.0)
+        .child(show.build(k).key("show-lines"))
+        .child(el().grow(1.0))
+        .child(cancel.build(k).key("cancel"))
+        .child(add.build(k).key("add-lines"));
+    Dialog::new("reports", format!("Let Term add {} lines to {}?", setup.lines.lines().count(), setup.name()))
+        .width(440.0)
+        .fit()
+        .open(true)
+        .on_close(|term: &mut Term| term.page.reports_question = None)
+        .child(body)
+        .child(buttons)
+        .build(k, layer);
+}
+
+#[cfg(debug_assertions)]
+impl Question {
+    pub fn sample(shows_lines: bool) -> Question {
+        let file = std::env::home_dir().unwrap().join(".zshrc");
+        Question { setup: Setup { file, lines: ZSH }, shows_lines }
     }
 }
