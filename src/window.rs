@@ -9,11 +9,13 @@ use crate::drag::{self, Dragged, Spot};
 use crate::find::{self, Find};
 use crate::jump::{self, Jump};
 use crate::layouts;
-use crate::reconnect;
 use crate::pane::{self, PADDING, Pane};
+use crate::recall::{self, Recall};
+use crate::reconnect;
 use crate::sidebar;
 use crate::tabbar;
 use crate::tabs::{Divider, PaneId, Rect, Tab, TabId};
+use crate::templates::{self, Fill};
 
 pub const SIZE: (f32, f32) = (800.0, 500.0);
 pub const SMALLEST: (f32, f32) = (320.0, 160.0);
@@ -49,6 +51,9 @@ pub struct Window {
     pub find: Option<Find>,
     /// The name for a layout that is about to be saved.
     pub layout_name: Option<TextEdit>,
+    pub recall: Option<Recall>,
+    /// The template whose blanks are being filled in.
+    pub fill: Option<Fill>,
 }
 
 impl Window {
@@ -69,6 +74,8 @@ impl Window {
             jump: None,
             find: None,
             layout_name: None,
+            recall: None,
+            fill: None,
         }
     }
 
@@ -84,7 +91,19 @@ impl Window {
 
     /// Whether a text field over the terminals has the keyboard.
     pub fn has_field(&self) -> bool {
-        self.jump.is_some() || self.layout_name.is_some() || self.find.as_ref().is_some_and(|find| find.has_keyboard)
+        self.has_box() || self.find.as_ref().is_some_and(|find| find.has_keyboard)
+    }
+
+    fn has_box(&self) -> bool {
+        self.jump.is_some() || self.layout_name.is_some() || self.recall.is_some() || self.fill.is_some()
+    }
+
+    /// Only one box is open at a time.
+    pub fn close_boxes(&mut self) {
+        self.jump = None;
+        self.layout_name = None;
+        self.recall = None;
+        self.fill = None;
     }
 
     pub fn contains(&self, pane: PaneId) -> bool {
@@ -153,6 +172,7 @@ pub fn view(term: &Term, cx: &mut Cx<Term>) -> El {
     if let Some(name) = &window.layout_name {
         content = content.child(layouts::view(term, &key, name));
     }
+    content = content.children(command_box(term, window));
     let mut layer = Vec::new();
     sidebar::editor(term, &key, &mut layer);
     let view = rune::col()
@@ -167,6 +187,12 @@ pub fn view(term: &Term, cx: &mut Cx<Term>) -> El {
         .child(title_bar)
         .child(content);
     rune_kit_core::root(view, layer)
+}
+
+/// The box for past commands or a template, which the overlay has too.
+pub fn command_box(term: &Term, window: &Window) -> Option<El> {
+    let recall = window.recall.as_ref().map(|recall| recall::view(term, &window.key, recall, window.area));
+    recall.or_else(|| window.fill.as_ref().map(|fill| templates::view(term, &window.key, fill, window.area)))
 }
 
 /// The terminals of the selected tab.

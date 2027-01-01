@@ -22,7 +22,7 @@ impl Term {
         let mut name = TextEdit::new(&name);
         (name.anchor, name.focus) = (0, name.text.len());
         let window = self.window_mut(key).unwrap();
-        window.jump = None;
+        window.close_boxes();
         window.layout_name = Some(name);
         tx.focus_in("layout", "input", false);
         self.settle();

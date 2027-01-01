@@ -17,7 +17,7 @@ use crate::machines::{Connection, Machines};
 use crate::resume::{self, Program, Programs};
 use crate::search::Finder;
 use crate::session::{Facts, Kind, Session};
-use crate::shell::{self, Finished, ProgramStatus, Shell, State, Style};
+use crate::shell::{self, Finished, Press, ProgramStatus, Shell, State, Style};
 use crate::shells;
 use crate::ssh::{self, Target};
 use crate::system;
@@ -61,6 +61,10 @@ pub struct Pane {
     reported: Option<mouse::Button>,
     /// What an input method is composing.
     composing: String,
+    /// What was typed since the line was empty. None after a key that changed the line in a way only the shell knows.
+    typed: Option<String>,
+    /// The process that it was typed into.
+    typed_into: Option<i32>,
     title: Option<String>,
     status: Option<ProgramStatus>,
     pub status_since: Instant,
@@ -110,9 +114,7 @@ pub fn style(look: &Look, colors: &Colors) -> Style {
             rune::text::add_static_font(file);
         }
     });
-    // The system's own fixed-width font steps in when this one is not installed. Any other would break the columns.
-    let font = Family::Named(font_name(&format!("\"{}\", ui-monospace", look.font)));
-    let text = TextStyle::new(look.font_size, 400.0).family(font);
+    let text = fixed_font(look, look.font_size);
     let advance = rune::text::advance("0", text);
     let width = advance.round().max(1.0);
     Style {
@@ -121,6 +123,12 @@ pub fn style(look: &Look, colors: &Colors) -> Style {
         colors: colors.screen,
         cursor_shape: look.cursor_shape,
     }
+}
+
+/// The terminal's font. The system's own fixed-width font steps in when it is not installed, because any other would
+/// break the columns.
+pub fn fixed_font(look: &Look, size: f32) -> TextStyle {
+    TextStyle::new(size, 400.0).family(Family::Named(font_name(&format!("\"{}\", ui-monospace", look.font))))
 }
 
 /// Rune keeps font names forever, so each one is made only once.
@@ -158,6 +166,8 @@ impl Pane {
             is_selecting: false,
             reported: None,
             composing: String::new(),
+            typed: Some(String::new()),
+            typed_into: None,
             title: None,
             status: None,
             status_since: Instant::now(),
@@ -507,6 +517,7 @@ impl Pane {
         if event.key == Key::Enter {
             self.lost = None;
         }
+        self.typed = typed_after(self.typed.take(), event, shell, &mut self.typed_into);
         let handled = keys::send(shell, event, stroke);
         shell.update_rows();
         handled
@@ -574,6 +585,7 @@ impl Pane {
             Ime::Preedit(text, ..) => self.composing.clone_from(text),
             Ime::Commit(text) => {
                 self.composing.clear();
+                self.typed.iter_mut().for_each(|typed| typed.push_str(text));
                 shell.text(text);
                 shell.update_rows();
             }
@@ -584,17 +596,41 @@ impl Pane {
     }
 
     pub fn paste(&mut self, text: &str) {
-        let Some(shell) = &mut self.shell else { return };
+        self.type_command(0, text);
+    }
+
+    fn may_paste(&self, text: &str) -> bool {
+        let Some(shell) = &self.shell else { return false };
         if text.is_empty() {
-            return;
+            return false;
         }
         if shell.is_unsafe_to_paste(text) {
             let shown: String = text.chars().take(SHOWN_PASTE).collect();
             if !system::confirm("Paste text that may run commands?", &shown, "Paste") {
-                return;
+                return false;
             }
         }
-        shell.paste(text);
+        true
+    }
+
+    /// A command that was just typed, as far as the cursor, when the screen shows it too.
+    pub fn typed(&self) -> Option<&str> {
+        let typed = self.typed.as_deref().filter(|typed| !typed.trim().is_empty())?;
+        let shown = self.shell.as_ref()?.text_before_cursor().replace('\0', " ");
+        shown.ends_with(typed).then_some(typed)
+    }
+
+    /// Types a command without running it, in place of the letters before the cursor.
+    pub fn type_command(&mut self, replaces: usize, command: &str) {
+        if !self.may_paste(command) {
+            return;
+        }
+        let shell = self.shell.as_mut().unwrap();
+        for _ in 0..replaces {
+            shell.key(Press::new(libghostty_vt::key::Key::Backspace, libghostty_vt::key::Mods::empty()));
+        }
+        self.typed = None;
+        shell.paste(command);
         shell.update_rows();
     }
 
@@ -766,6 +802,31 @@ impl Pane {
             mouse::Shape::Pointer => Cursor::Pointer,
             _ => Cursor::Default,
         }
+    }
+}
+
+/// What is typed on the line once a key has been pressed.
+fn typed_after(typed: Option<String>, event: &KeyEvent, shell: &Shell, into: &mut Option<i32>) -> Option<String> {
+    let now = shell.foreground();
+    if shell.is_full_screen() {
+        return Some(String::new());
+    }
+    let mut typed = if std::mem::replace(into, now) == now { typed } else { Some(String::new()) };
+    let Mods { ctrl, alt, logo, .. } = event.mods;
+    match &event.key {
+        Key::Enter => Some(String::new()),
+        // These empty the line.
+        Key::Command('c' | 'u') if ctrl => Some(String::new()),
+        Key::Text(text) if ctrl && (text == "c" || text == "u") => Some(String::new()),
+        Key::Text(text) if !ctrl && !alt && !logo => {
+            typed.iter_mut().for_each(|typed| typed.push_str(text));
+            typed
+        }
+        Key::Backspace if !ctrl && !alt && !logo => {
+            typed.iter_mut().for_each(|typed| _ = typed.pop());
+            typed
+        }
+        _ => None,
     }
 }
 

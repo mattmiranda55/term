@@ -16,7 +16,7 @@ fn open_settings(desk: &mut Desk) {
     desk.press(Key::Command(','), false, false);
     desk.key = settings::KEY.to_string();
     desk.settle();
-    desk.runtime.update(|term, _| term.page.show_tab(3));
+    desk.runtime.update(|term, _| term.page.show_tab(4));
     desk.settle();
 }
 

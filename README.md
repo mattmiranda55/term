@@ -19,6 +19,7 @@
 - **Splits you can drag:** drop a tab onto a terminal to put them side by side, or out of the window to give it its own.
 - **Machines:** the sidebar groups sessions by the machine they are on, and connects to the hosts in `~/.ssh/config`. Give a machine a color, such as red for production, and its terminals are tinted with it.
 - **AI tools:** see which ones are working and which ones need you, and get an alert when you are looking elsewhere. After a restart, Term opens the session again in tools that support it.
+- **Past commands and templates:** search everything you ran before, and turn a short name into a whole command with blanks to fill in.
 - **Long commands:** get an alert when a command that took a while finishes or fails in a terminal you are not looking at.
 - **Layouts:** save a tab with its splits, folders and ssh connections, and open it again with a shortcut.
 - **Quiet when idle:** nothing is drawn until something changes.
@@ -39,6 +40,20 @@ It has its own tabs, and a button that turns a tab into a window. Drag its free 
 
 Cmd+K finds a session, a layout or a machine by name.
 
+## Past commands and templates
+
+![The box with three templates and a list of past commands over a terminal](docs/commands.png)
+
+Cmd+Shift+H searches the commands you ran before, from the history of zsh, bash and PowerShell on this computer. Return types the command at the prompt without running it, so you can change it first. What you already typed at the prompt is the first search.
+
+A template is a command with blanks, such as `git checkout {{branch}}` or `docker logs -f --tail {{lines=100}} {{container}}`. Give it a short name in the settings, type that name at the prompt and press Tab. Term then asks for the blanks:
+
+- Tab goes to the next blank, and Return types the finished command.
+- Up brings back values from your history that you used in the same command before.
+- `{{lines=100}}` starts with a value. A name that is there twice is asked once.
+
+To make a template from a past command, press Tab on it in the search. Templates also work over ssh, because Term types them like you would. Tab does what it always did when the line is anything other than a short name.
+
 ## Shortcuts
 
 | Keys | What they do |
@@ -46,6 +61,8 @@ Cmd+K finds a session, a layout or a machine by name.
 | Cmd+` | Show, focus or hide the overlay, from any app |
 | Cmd+Shift+` | Go to the session that most needs you, from any app |
 | Cmd+K | Jump to a session, layout or machine |
+| Cmd+Shift+H | Search past commands and templates |
+| Short name, then Tab | Open a template |
 | Cmd+Ctrl+S | Show or hide the sidebar |
 | Cmd+N, Cmd+T | New window, new tab |
 | Cmd+D, Cmd+Shift+D | Split to the right, split below |
@@ -61,7 +78,7 @@ Cmd+K finds a session, a layout or a machine by name.
 | Cmd+plus, Cmd+minus, Cmd+0 | Larger, smaller and normal text |
 | Cmd+Shift+K | Clear the screen |
 | Cmd+click | Open a web link, a mail link or a file |
-| Cmd+, | Settings: themes, colors, font, cursor, overlay, layouts, start at login |
+| Cmd+, | Settings: themes, colors, font, cursor, overlay, layouts, templates, start at login |
 
 ## Download
 
@@ -120,11 +137,11 @@ To build it yourself, install [rustup](https://rustup.rs), the Visual Studio C++
 cargo build --release
 ```
 
-The installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php) from `installer/Term.iss`. After each build, GitHub Actions installs Term, opens it, types a command, splits the terminal, opens the overlay, takes pictures of the screen, installs over it and uninstalls it (`installer/test.ps1`).
+The installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php) from `installer/Term.iss`. After each build, GitHub Actions installs Term, opens it, types a command, brings back a past one, splits the terminal, opens the overlay, takes pictures of the screen, installs over it and uninstalls it (`installer/test.ps1`).
 
 Term starts Command Prompt unless you pick another shell, such as Git Bash or PowerShell, in Settings under General.
 
-Shortcuts use Ctrl+Shift in place of Cmd, and Alt in place of Shift or Option. The overlay opens with Ctrl+`, and Ctrl+Shift+` goes to the session that needs you.
+Shortcuts use Ctrl+Shift in place of Cmd, and Alt in place of Shift or Option. The overlay opens with Ctrl+`, and Ctrl+Shift+` goes to the session that needs you. Ctrl+Shift+H searches past commands.
 
 The Windows version compiles, but it has not been used on a PC yet. These are missing there:
 
