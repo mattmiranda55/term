@@ -37,7 +37,7 @@ pub enum Support {
 pub struct Watch {
     process: i32,
     program: Watched,
-    command: String,
+    command: Vec<String>,
     since: Instant,
 }
 
@@ -46,17 +46,24 @@ impl Watch {
     pub fn look(watch: &mut Option<Watch>, shell: &Shell) -> Option<Finished> {
         let now = shell.program().filter(|_| !shell.tells_commands());
         if watch.as_ref().map(|watch| watch.process) == now {
+            // A program starts as a copy of the shell, and turns into the program a moment later.
+            if let Some(watch) = watch
+                && shell.command().as_ref() == Some(&watch.command)
+                && let Some(command) = shell.running_command()
+            {
+                watch.command = command;
+            }
             return None;
         }
         let start = |process| {
-            let (program, words) = (Watched::new(process)?, shell.running_command()?);
-            Some(Watch { process, program, command: words.join(" "), since: Instant::now() })
+            let (program, command) = (Watched::new(process)?, shell.running_command()?);
+            Some(Watch { process, program, command, since: Instant::now() })
         };
         let old = std::mem::replace(watch, now.and_then(start))?;
         let took = old.since.elapsed();
         // One that was stopped or went to the background is still there.
         let has_failed = old.program.has_failed()?;
-        (took >= LONG_COMMAND).then_some(Finished { command: old.command, has_failed, took })
+        (took >= LONG_COMMAND).then_some(Finished { command: old.command.join(" "), has_failed, took })
     }
 }
 

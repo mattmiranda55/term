@@ -874,6 +874,11 @@ impl Shell {
         process::arguments(self.program()?)
     }
 
+    /// The command line of the shell itself.
+    pub fn command(&self) -> Option<Vec<String>> {
+        process::arguments(self.process.as_ref()?.child.process_id()? as i32)
+    }
+
     /// A process of the user's in this terminal.
     #[cfg(unix)]
     pub fn owner(&self, process: i32) -> Option<Owner> {
