@@ -125,6 +125,8 @@ pub fn view(term: &Term, cx: &mut Cx<Term>) -> El {
     // Clicking the sidebar or a tab must not take the keyboard away from the terminal.
     cx.keyboard_focus_only();
     let accent = cx.accent();
+    // Windows and Linux would pick it from the system's theme, which can be light while Term is dark.
+    cx.caption_color(term.colors.text);
     let size_key = key.clone();
     let area_key = key.clone();
     let title_bar = tabbar::view(term, window, cx);

@@ -3,6 +3,8 @@ use libghostty_vt::terminal::CursorStyle;
 use rune::Color;
 
 pub const BOLD: f32 = 700.0;
+/// Comes with Term, so that it looks the same everywhere.
+pub const FONT: &str = "Paper Mono";
 /// How much of a machine's color goes into the background of its terminals.
 const TINT: f32 = 0.13;
 
@@ -252,7 +254,7 @@ impl Default for Look {
             background: None,
             text: None,
             cursor: None,
-            font: "Paper Mono".to_string(),
+            font: FONT.to_string(),
             font_size: 13.0,
             cursor_shape: CursorShape::Block,
         }

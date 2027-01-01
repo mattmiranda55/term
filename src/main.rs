@@ -46,6 +46,9 @@ mod windows;
 
 fn main() {
     resume::run_if_asked();
+    // The one that build.rs puts into the program.
+    #[cfg(windows)]
+    rune::set_app_icon_resource(1);
     let app = app::app();
     alerts::listen(app.handle());
     let handle = app.handle();

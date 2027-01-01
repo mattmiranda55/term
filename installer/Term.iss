@@ -24,7 +24,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 WizardStyle=modern
 SetupIconFile=..\icon\AppIcon.ico
-UninstallDisplayIcon={app}\Term.ico
+UninstallDisplayIcon={app}\Term.exe
 Compression=lzma2/max
 SolidCompression=yes
 OutputDir=..\build
@@ -32,10 +32,10 @@ OutputBaseFilename=Term-Setup
 
 [Files]
 Source: "..\build\rune\release\term.exe"; DestDir: "{app}"; DestName: "Term.exe"; Flags: ignoreversion
-Source: "..\icon\AppIcon.ico"; DestDir: "{app}"; DestName: "Term.ico"; Flags: ignoreversion
+Source: "..\fonts\OFL.txt"; DestDir: "{app}"; DestName: "Paper Mono License.txt"; Flags: ignoreversion
 
 [Icons]
-Name: "{userprograms}\Term"; Filename: "{app}\Term.exe"; IconFilename: "{app}\Term.ico"
+Name: "{userprograms}\Term"; Filename: "{app}\Term.exe"
 
 [Registry]
 ; Term adds this itself when it starts at login. It has to go with Term.

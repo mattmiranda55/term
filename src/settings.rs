@@ -22,7 +22,7 @@ use crate::layouts;
 use crate::preferences::Preferences;
 use crate::shells;
 use crate::system;
-use crate::theme::{CursorShape, Look, THEMES, Theme};
+use crate::theme::{self, CursorShape, Look, THEMES, Theme};
 
 pub const KEY: &str = "settings";
 const SIZE: (f32, f32) = (520.0, 640.0);
@@ -392,6 +392,7 @@ fn font_picker(term: &Term, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut names = vec![current.clone()];
     // Listing every font takes a while, so it waits until the list is open.
     if term.page.fonts.is_open() {
+        names.push(theme::FONT.to_string());
         names.extend(system::fixed_width_fonts());
         names.sort();
         names.dedup();

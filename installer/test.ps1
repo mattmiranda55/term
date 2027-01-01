@@ -1,4 +1,4 @@
-# Installs Term, opens it, takes a picture of the screen and uninstalls it. Only for a test machine.
+# Installs Term, uses it, takes pictures of the screen and uninstalls it. Only for a test machine.
 $ErrorActionPreference = "Stop"
 $app = "$env:LOCALAPPDATA\Programs\Term\Term.exe"
 $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Term.lnk"
@@ -16,15 +16,39 @@ Check "it is under Installed apps" ((Entry).DisplayVersion)
 $term = Start-Process $app -PassThru -RedirectStandardError build\term-errors.txt
 Start-Sleep 10
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-$picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
-[System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
-$picture.Save("$PWD\build\term-windows.png")
+New-Item build\pictures -ItemType Directory -Force | Out-Null
+function Picture($name) {
+    $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $picture = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+    [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+    $picture.Save("$PWD\build\pictures\$name.png")
+}
+function Press($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep 2 }
+function Shells { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($term.Id)" | Where-Object Name -eq "cmd.exe").Count }
+Picture "1-open"
 Get-Content build\term-errors.txt
 $term.Refresh()
 Check "Term still runs" (-not $term.HasExited)
 Check "it has a window" ($term.MainWindowHandle -ne 0)
-Check "it started a shell" (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($term.Id)" | Where-Object Name -eq "cmd.exe")
+Check "it started a shell" ((Shells) -eq 1)
+
+(New-Object -ComObject WScript.Shell).AppActivate($term.Id) | Out-Null
+Start-Sleep 1
+Press 'echo typed> "{%}TEMP{%}\typed.txt"{ENTER}'
+Press 'dir \{ENTER}'
+Picture "2-typed"
+Check "a typed command runs" ((Get-Content "$env:TEMP\typed.txt" -ErrorAction SilentlyContinue) -eq "typed")
+Press '^+d'
+Picture "3-split"
+Check "a split starts a shell" ((Shells) -eq 2)
+Press '^`'
+Picture "4-overlay"
+Check "the overlay starts a shell" ((Shells) -eq 3)
+Press '^`'
+Press '^+{,}'
+Picture "5-settings"
+$term.Refresh()
+Check "Term still runs after that" (-not $term.HasExited)
 
 # The installer runs over the open app, as an update would.
 $setup = Start-Process build\Term-Setup.exe $quiet -Wait -PassThru

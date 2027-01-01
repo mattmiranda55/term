@@ -45,7 +45,7 @@ func plain(_ bitmap: NSBitmapImageRep) -> Data {
     return data + Data(count: (size + 31) / 32 * 4 * size)
 }
 
-let sizes = [16, 24, 32, 48, 64, 256]
+let sizes = [16, 24, 32, 48, 64, 128, 256]
 let pictures = sizes.map { size in
     size == 256 ? draw(size).representation(using: .png, properties: [:])! : plain(draw(size))
 }

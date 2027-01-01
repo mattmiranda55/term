@@ -7,7 +7,7 @@ The other computer has to be a Mac with Apple silicon and macOS 26 or later.
 ## 1. Set up the computer
 
 1. Install Xcode from the App Store and open it once.
-2. Install [rustup](https://rustup.rs), then Zig 0.17 and the font Term uses:
+2. Install [rustup](https://rustup.rs), then Zig 0.17 and Paper Mono, which comes with Term but not with iTerm2:
 
    ```bash
    brew install zig

@@ -120,7 +120,7 @@ To build it yourself, install [rustup](https://rustup.rs), the Visual Studio C++
 scripts/get-rune.sh && cargo build --release
 ```
 
-The installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php) from `installer/Term.iss`. After each build, GitHub Actions installs Term, opens it, takes a picture of the screen, installs over it and uninstalls it (`installer/test.ps1`).
+The installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php) from `installer/Term.iss`. After each build, GitHub Actions installs Term, opens it, types a command, splits the terminal, opens the overlay, takes pictures of the screen, installs over it and uninstalls it (`installer/test.ps1`).
 
 Term starts Command Prompt unless you pick another shell, such as Git Bash or PowerShell, in Settings under General.
 
@@ -190,3 +190,4 @@ The steps to measure CPU use, and to compare it with iTerm2, are in [benchmarks/
 - [Rune](https://github.com/anomalyco/rune) at the commit in `scripts/get-rune.sh`, cloned into `vendor/rune`.
 - [libghostty-rs](https://github.com/uzaaft/libghostty-rs) for the terminal, which builds Ghostty's `libghostty-vt` with Zig.
 - [portable-pty](https://crates.io/crates/portable-pty) for the shell process.
+- [Paper Mono](https://github.com/paper-design/paper-mono) 1.000, the standard font, in `fonts`. It is under the SIL Open Font License.

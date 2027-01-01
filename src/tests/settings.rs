@@ -129,3 +129,21 @@ fn shortcuts_change_the_text_size() {
     assert_eq!(size(&desk), 13.0);
     assert_eq!(desk.typed(0), "");
 }
+
+#[test]
+fn a_font_that_is_not_installed_still_has_one_width() {
+    let look = crate::theme::Look { font: "No Such Font".to_string(), ..Default::default() };
+    let text = crate::pane::style(&look, &look.colors()).text;
+    let width = |letter: &str| rune::text::advance(letter, text.clone());
+    assert_eq!([width("i"), width("W")], [width("0"), width("0")]);
+}
+
+#[test]
+fn the_standard_font_comes_with_term() {
+    let look = crate::theme::Look::default();
+    crate::pane::style(&look, &look.colors());
+    for file in ["Regular", "Bold"] {
+        let bytes = std::fs::read(format!("fonts/PaperMono-{file}.ttf")).unwrap();
+        assert_eq!(rune::text::add_font(bytes), [look.font.as_str()]);
+    }
+}

@@ -1,5 +1,5 @@
 use std::collections::BTreeSet;
-use std::sync::Mutex;
+use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
 use libghostty_vt::key::Action;
@@ -104,7 +104,14 @@ pub struct News {
 
 /// The font, its size and the colors as a terminal draws them.
 pub fn style(look: &Look, colors: &Colors) -> Style {
-    let font = Family::Named(font_name(&look.font));
+    static ADDED: Once = Once::new();
+    ADDED.call_once(|| {
+        for file in [include_bytes!("../fonts/PaperMono-Regular.ttf").as_slice(), include_bytes!("../fonts/PaperMono-Bold.ttf")] {
+            rune::text::add_static_font(file);
+        }
+    });
+    // The system's own fixed-width font steps in when this one is not installed. Any other would break the columns.
+    let font = Family::Named(font_name(&format!("\"{}\", ui-monospace", look.font)));
     let text = TextStyle::new(look.font_size, 400.0).family(font);
     let advance = rune::text::advance("0", text);
     let width = advance.round().max(1.0);
