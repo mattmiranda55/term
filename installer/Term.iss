@@ -29,7 +29,7 @@ WizardStyle=modern
 ; Drawn by scripts/build-backgrounds.swift. With a picture, Setup looks the same in a light and a dark Windows.
 WizardBackImageFile=background.png
 WizardSmallImageFile=..\docs\icon.png
-WizardImageFile=..\docs\icon.png
+WizardImageFile=last-page.png
 ; The boxes show what is set now instead, because Term can change it too.
 UsePreviousTasks=no
 SetupIconFile=..\icon\AppIcon.ico
