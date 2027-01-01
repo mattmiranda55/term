@@ -29,16 +29,17 @@ scripts/build-app.sh --release
 archive="build/Term-macOS-arm64.zip"
 rm -f "$archive"
 ditto -c -k --keepParent build/Term.app "$archive"
+scripts/build-dmg.sh
 # Nobody should open this one by mistake, because the next release replaces it.
 rm -r build/Term.app
 
-notes='- `Term-macOS-arm64.zip` is for a Mac with Apple silicon. macOS blocks it the first time: see [how to open it](https://github.com/mattmiranda55/term#download).
+notes='- `Term-macOS-arm64.dmg` is for a Mac with Apple silicon. macOS blocks it the first time: see [how to open it](https://github.com/mattmiranda55/term#download).
 - `Term-Setup.exe` installs Term on Windows, without an admin password. Windows warns about it the first time: see [how to open it](https://github.com/mattmiranda55/term#download).
 - `Term-Windows-x64.exe` is the same app without the installer.
-- `latest.json` tells installed copies of Term about this version.'
+- `Term-macOS-arm64.zip` and `latest.json` are for copies of Term that update themselves.'
 
 # The draft must exist before the tag, because the tag starts the Windows build that adds to it.
-gh release create "$tag" "$archive" --draft --target "$(git rev-parse HEAD)" --title "Term $version" \
+gh release create "$tag" build/Term-macOS-arm64.dmg "$archive" --draft --target "$(git rev-parse HEAD)" --title "Term $version" \
     --notes "$notes" --generate-notes
 git tag "$tag"
 git push origin "$tag"

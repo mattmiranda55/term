@@ -84,9 +84,10 @@ To make a template from a past command, press Tab on it in the search. Templates
 
 Each version on the [Releases page](https://github.com/mattmiranda55/term/releases) has these downloads:
 
-- `Term-macOS-arm64.zip` for a Mac with Apple silicon.
+- `Term-macOS-arm64.dmg` for a Mac with Apple silicon. Open it and drag Term to Applications.
 - `Term-Setup.exe` for Windows 10 or 11. It installs Term for you alone, without an admin password.
 - `Term-Windows-x64.exe`, the same app without the installer.
+- `Term-macOS-arm64.zip` and `latest.json`, which Term uses to update itself.
 
 On a Mac, Term is not signed with an Apple developer certificate or checked by Apple, so macOS blocks a downloaded copy the first time you open it. To open it anyway:
 
@@ -109,12 +110,14 @@ Term looks for a new version when it starts and once a day. An Update button the
 - Dragging selects text and copies it. A double click picks a word and a triple click a line. Option selects a rectangle, and Shift selects when a program has the mouse.
 - When an ssh connection is lost, a bar at the bottom of the terminal says so. Cmd+R types the same ssh command again. It also works on a connection that hangs, and asks before it closes one that is open.
 - A file name such as `src/app.rs:42` opens in your editor at that line. Pick the editor in Settings under General. This does not work for files on another machine.
+- The sidebar shows the splits of a tab in one row, or one row on each machine when they are on different ones.
 - Right-click a machine in the sidebar to give it a color.
+- In Settings under Appearance, save your own colors as a theme, or import a theme file from Ghostty or iTerm2.
 - Pasting text that could run a command asks first.
 - Each terminal keeps about 10,000 lines of history.
 - After you quit, the next start opens the same windows, tabs and splits in the same folders, and connects ssh again. Old output is gone, and programs do not start again, except for the ones in the next point.
 - An AI tool that tells Term how to continue its session opens that session again after a restart. Pi does this since version 1.7. Claude Code, Codex, OpenCode and Gemini CLI do not yet. Turn it off in Settings under General. This works only on macOS for now, and not over ssh.
-- Alerts for long commands are off until you turn them on in Settings under General. They are for commands that ran longer than 30 seconds. zsh and bash 4.4 or newer need a few lines in their setup file, and Term shows you the file and asks before it adds or removes them. In other shells, such as PowerShell and the older bash that comes with macOS, Term watches the programs that run. It does not notice commands that the shell runs itself there, and on macOS it cannot tell whether a program failed.
+- Alerts for long commands are off until you turn them on in Settings under General. They are for commands that ran longer than 30 seconds. zsh and bash 4.4 or newer need a few lines in their setup file. Term shows you the lines and asks before it adds or removes them. In other shells, such as PowerShell and the older bash that comes with macOS, Term watches the programs that run. It does not notice commands that the shell runs itself there, and on macOS it cannot tell whether a program failed.
 - Closing the last window leaves the app running. Click the Dock icon to open one again.
 
 ## Build for macOS
@@ -141,7 +144,7 @@ To build it yourself, install [rustup](https://rustup.rs), the Visual Studio C++
 cargo build --release
 ```
 
-The installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php) from `installer/Term.iss`. After each build, GitHub Actions installs Term, opens it, types a command, brings back a past one, opens a tab in the same folder, opens a file with a click, closes a terminal with a running program, splits it, opens the overlay, takes pictures of the screen, installs over it, updates it while it is open and uninstalls it (`installer/test.ps1`).
+The installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php) from `installer/Term.iss`. After each build, GitHub Actions installs Term, opens it, types a command, brings back a past one, opens a tab in the same folder, opens a file with a click, closes a terminal with a running program, splits it, opens the overlay, takes pictures of the screen, installs over it, updates it while it is open, goes through the installer's window and uninstalls it (`installer/test.ps1`).
 
 Term starts Command Prompt unless you pick another shell, such as Git Bash or PowerShell, in Settings under General.
 

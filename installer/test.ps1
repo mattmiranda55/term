@@ -2,6 +2,7 @@
 $ErrorActionPreference = "Stop"
 $app = "$env:LOCALAPPDATA\Programs\Term\Term.exe"
 $link = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Term.lnk"
+$desktop = "$([Environment]::GetFolderPath("Desktop"))\Term.lnk"
 $run = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 function Entry { Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*" | Where-Object DisplayName -like "Term*" }
 function Check($what, $is) { if ($is) { "ok: $what" } else { throw "failed: $what" } }
@@ -12,6 +13,8 @@ Check "the installer finishes" ($setup.ExitCode -eq 0)
 Check "the app is there" (Test-Path $app)
 Check "it is in the Start menu" (Test-Path $link)
 Check "it is under Installed apps" ((Entry).DisplayVersion)
+function Starts-At-Login { (Get-ItemProperty $run -ErrorAction SilentlyContinue).Term -eq "`"$app`"" }
+Check "it adds no desktop shortcut or start at login by itself" (-not (Test-Path $desktop) -and -not (Starts-At-Login))
 
 New-Item -ItemType Directory -Force "$env:APPDATA\com.mattmiranda55.term" | Out-Null
 Set-Content "$env:APPDATA\com.mattmiranda55.term\prefs.json" '{"alertsForCommands": true}'
@@ -143,13 +146,41 @@ $new = Get-Process Term -ErrorAction SilentlyContinue
 Check "an update opens Term again" ($new.Count -eq 1 -and $new.Id -ne $term.Id)
 $new | Stop-Process -Force
 
-# A new user does not always have this key yet.
-if (-not (Test-Path $run)) { New-Item $run | Out-Null }
-New-ItemProperty $run -Name Term -Value $app -Force | Out-Null
+# The two boxes in the installer.
+function Install($more) {
+    $setup = Start-Process build\Term-Setup.exe ($quiet + $more) -Wait -PassThru
+    Check "the installer finishes again" ($setup.ExitCode -eq 0)
+}
+Install "/TASKS=desktop,login"
+Check "the boxes add a desktop shortcut and start at login" ((Test-Path $desktop) -and (Starts-At-Login))
+Install "/NOCANCEL"
+Check "a silent install keeps both" ((Test-Path $desktop) -and (Starts-At-Login))
+# As when the user turns it off in Term.
+Remove-ItemProperty $run -Name Term
+Install "/NOCANCEL"
+Check "a silent install does not turn start at login on again" ((Test-Path $desktop) -and -not (Starts-At-Login))
+$setup = Start-Process build\Term-Setup.exe -PassThru
+Start-Sleep 6
+Picture "10-setup"
+(New-Object -ComObject WScript.Shell).AppActivate("Setup - Term") | Out-Null
+Start-Sleep 1
+Press '%n'
+Picture "11-setup-ready"
+Press '%i'
+Start-Sleep 8
+Picture "12-setup-done"
+Press '%f'
+Check "the installer finishes with its window" ($setup.WaitForExit(20000) -and $setup.ExitCode -eq 0)
+Check "the boxes start with what is set" ((Test-Path $desktop) -and -not (Starts-At-Login))
+Start-Sleep 5
+Check "it opens Term at the end" (Get-Process Term -ErrorAction SilentlyContinue)
+Get-Process Term | Stop-Process -Force
+
+New-ItemProperty $run -Name Term -Value "`"$app`"" -Force | Out-Null
 Start-Process "$env:LOCALAPPDATA\Programs\Term\unins000.exe" $quiet -Wait
 # The uninstaller goes on for a moment as a copy of itself.
 for ($i = 0; $i -lt 20 -and ((Test-Path $app) -or (Entry)); $i++) { Start-Sleep 1 }
 Check "the app is gone" (-not (Test-Path $app))
-Check "the Start menu is clean" (-not (Test-Path $link))
+Check "the Start menu and the desktop are clean" (-not (Test-Path $link) -and -not (Test-Path $desktop))
 Check "Installed apps is clean" (-not (Entry))
 Check "it no longer starts at login" (-not (Get-ItemProperty $run).Term)
