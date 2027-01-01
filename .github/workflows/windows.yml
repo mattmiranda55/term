@@ -31,10 +31,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check the lines for bash
         run: scripts/test-bash-setup.sh
-      - name: Get Rune
-        run: |
-          git config --global core.longpaths true
-          scripts/get-rune.sh
+      - name: Allow the long file names in Rune
+        run: git config --global core.longpaths true
       - name: Install Rust
         run: rustup toolchain install
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1

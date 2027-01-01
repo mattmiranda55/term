@@ -2,7 +2,6 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-"$root/scripts/get-rune.sh"
 
 cd "$root"
 cargo build --release --locked

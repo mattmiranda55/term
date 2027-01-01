@@ -114,10 +114,10 @@ open build/Term.app
 
 GitHub Actions also builds `term.exe` and the installer after every push, for trying a change before a release. Open the newest run on the [Windows page](https://github.com/mattmiranda55/term/actions/workflows/windows.yml) and download `term-windows-setup` or `term-windows-x64` at the bottom. GitHub asks you to sign in first, and keeps each download for 90 days.
 
-To build it yourself, install [rustup](https://rustup.rs), the Visual Studio C++ build tools, Zig 0.17 and Git, then run this in Git Bash:
+To build it yourself, install [rustup](https://rustup.rs), the Visual Studio C++ build tools, Zig 0.17 and Git, then run:
 
 ```bash
-scripts/get-rune.sh && cargo build --release
+cargo build --release
 ```
 
 The installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php) from `installer/Term.iss`. After each build, GitHub Actions installs Term, opens it, types a command, splits the terminal, opens the overlay, takes pictures of the screen, installs over it and uninstalls it (`installer/test.ps1`).
@@ -187,7 +187,7 @@ The steps to measure CPU use, and to compare it with iTerm2, are in [benchmarks/
 
 ## Parts
 
-- [Rune](https://github.com/anomalyco/rune) at the commit in `scripts/get-rune.sh`, cloned into `vendor/rune`.
+- [Rune](https://github.com/anomalyco/rune) for the window and everything in it, at the commit in `Cargo.toml`.
 - [libghostty-rs](https://github.com/uzaaft/libghostty-rs) for the terminal, which builds Ghostty's `libghostty-vt` with Zig.
 - [portable-pty](https://crates.io/crates/portable-pty) for the shell process.
 - [Paper Mono](https://github.com/paper-design/paper-mono) 1.000, the standard font, in `fonts`. It is under the SIL Open Font License.
