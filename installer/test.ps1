@@ -112,15 +112,17 @@ Press '^+,'
 Start-Sleep 2
 Picture "8-settings"
 Check "the settings open" ((Windows) -eq $before + 1)
-function Finished {
-    $window = [System.Windows.Automation.AutomationElement]::FromHandle($term.MainWindowHandle)
-    $all = $window.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition)
-    @($all | Where-Object { $_.Current.Name -eq "Windows, finished" }).Count -gt 0
+function Names {
+    $is_term = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ProcessIdProperty), $term.Id
+    $all = [System.Windows.Automation.Condition]::TrueCondition
+    $windows = [System.Windows.Automation.AutomationElement]::RootElement.FindAll("Children", $is_term)
+    $windows | ForEach-Object { $_.FindAll("Descendants", $all) } | ForEach-Object { $_.Current.Name }
 }
 $term.Refresh()
-for ($i = 0; $i -lt 30 -and -not (Finished); $i++) { Start-Sleep 1 }
+for ($i = 0; $i -lt 30 -and (Names) -notcontains "Windows, finished"; $i++) { Start-Sleep 1 }
 Picture "9-finished"
-Check "a long command in another tab is marked when it ends" (Finished)
+"Term names: $((Names | Select-Object -First 40) -join ' | ')"
+Check "a long command in another tab is marked when it ends" ((Names) -contains "Windows, finished")
 Check "Term still runs after that" (-not $term.HasExited)
 
 # The installer runs over the open app, as an update would.
