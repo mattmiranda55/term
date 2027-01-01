@@ -83,6 +83,10 @@ pub fn find(event: &KeyEvent, base: Option<char>) -> Option<Command> {
     if types(['=', '+']) {
         return Some(Command::LargerText);
     }
+    // Outside macOS Shift is part of the shortcut, and turns the comma into something else.
+    if !shift && types([',', '<']) {
+        return Some(Command::Settings);
+    }
     if let Some(number) = number {
         return Some(Command::Tab(number));
     }
@@ -107,7 +111,6 @@ pub fn find(event: &KeyEvent, base: Option<char>) -> Option<Command> {
         ('m', false) if is_mac => Command::Minimize,
         ('[' | '{', _) if shift || !is_mac => Command::PreviousTab,
         (']' | '}', _) if shift || !is_mac => Command::NextTab,
-        (',', false) => Command::Settings,
         ('q', false) if is_mac => Command::Quit,
         _ => return None,
     })

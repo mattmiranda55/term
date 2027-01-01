@@ -24,6 +24,11 @@ function Picture($name) {
     $picture.Save("$PWD\build\pictures\$name.png")
 }
 function Press($keys) { [System.Windows.Forms.SendKeys]::SendWait($keys); Start-Sleep 2 }
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+function Windows {
+    $is_term = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::ProcessIdProperty), $term.Id
+    [System.Windows.Automation.AutomationElement]::RootElement.FindAll("Children", $is_term).Count
+}
 function Shells { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($term.Id)" | Where-Object Name -eq "cmd.exe").Count }
 Picture "1-open"
 Get-Content build\term-errors.txt
@@ -42,11 +47,16 @@ Press '^+d'
 Picture "3-split"
 Check "a split starts a shell" ((Shells) -eq 2)
 Press '^`'
+# The first time takes a while without a graphics card.
+Start-Sleep 4
 Picture "4-overlay"
 Check "the overlay starts a shell" ((Shells) -eq 3)
 Press '^`'
-Press '^+{,}'
+$before = Windows
+Press '^+,'
+Start-Sleep 2
 Picture "5-settings"
+Check "the settings open" ((Windows) -eq $before + 1)
 $term.Refresh()
 Check "Term still runs after that" (-not $term.HasExited)
 
