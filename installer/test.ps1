@@ -164,7 +164,7 @@ Start-Sleep 6
 Picture "10-setup"
 (New-Object -ComObject WScript.Shell).AppActivate("Setup - Term") | Out-Null
 Start-Sleep 1
-Press '%i'
+Press '%n'
 Start-Sleep 8
 Picture "11-setup-done"
 Press '%f'
