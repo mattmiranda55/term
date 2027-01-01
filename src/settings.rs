@@ -44,6 +44,10 @@ pub struct Page {
     picking: Option<Part>,
     color: Hsv,
     hex: TextEdit,
+    /// The name of the theme in use, when it is the user's own.
+    pub theme_name: TextEdit,
+    /// Why a theme was not imported.
+    pub theme_error: Option<String>,
     login: LoginItemStatus,
     login_error: Option<String>,
     /// Why the shell or the start folder was not changed.
@@ -65,6 +69,8 @@ impl Default for Page {
             picking: None,
             color: Hsv::new(0.0, 0.0, 0.0),
             hex: TextEdit::new(""),
+            theme_name: TextEdit::new(""),
+            theme_error: None,
             login: LoginItemStatus::Disabled,
             login_error: None,
             start_error: None,
@@ -134,6 +140,7 @@ impl Term {
         let templates = self.preferences.templates.iter();
         let templates = templates.map(|template| (TextEdit::new(&template.name), TextEdit::new(&template.command)));
         self.page = Page { login: system::login_status(), templates: templates.collect(), ..Page::default() };
+        self.fill_theme_name();
         alerts::check_permission(self.app.clone());
         self.app.open_shared_window(spec());
     }
@@ -146,12 +153,14 @@ impl Term {
     }
 
     /// Also drops custom colors, so that a theme always looks like its card.
-    fn pick_theme(&mut self, theme: &'static Theme) {
+    pub fn pick_theme(&mut self, id: &str) {
         self.page.picking = None;
+        self.page.theme_error = None;
         self.change_look(|look| {
-            look.theme = theme.id.to_string();
+            look.theme = id.to_string();
             (look.background, look.text, look.cursor) = (None, None, None);
         });
+        self.fill_theme_name();
     }
 
     fn pick_color(&mut self, part: Part, color: Hsv) {
@@ -301,9 +310,29 @@ fn switch(k: &Kit, key: &str, name: &str, is_on: bool, toggle: impl Fn(&mut Term
 fn appearance(term: &Term, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
     let look = &term.preferences.look;
     let mut grid = col().key("themes").w_full().py(12.0).gap(12.0).role("radiogroup").label("Theme");
-    for themes in THEMES.chunks(4) {
+    let themes: Vec<&Theme> = THEMES.iter().chain(&term.preferences.themes).collect();
+    for themes in themes.chunks(4) {
         let cards = themes.iter().map(|theme| theme_card(k, theme, theme.id == look.theme));
-        grid = grid.child(row().w_full().justify_between().children(cards));
+        let empty = (themes.len()..4).map(|_| el().w(CARD.0));
+        grid = grid.child(row().w_full().justify_between().children(cards).children(empty));
+    }
+    let mut theme_rows = vec![grid];
+    if term.own_theme().is_some() {
+        let name = TextInput::new(&term.page.theme_name)
+            .label("Name")
+            .width(None)
+            .on_edit(|term: &mut Term| &mut term.page.theme_name)
+            .on_change(|term: &mut Term, _: &mut Tx| term.rename_theme())
+            .build(k);
+        let delete = Button::new("Delete\u{2026}").on_press(|term: &mut Term, _: &mut Tx| term.delete_theme());
+        let name = el().key("theme-name").w(220.0).child(name);
+        let control = row().gap(8.0).items_center().child(name).child(delete.build(k).key("delete-theme"));
+        theme_rows.push(line(k, "Name", "", control));
+    }
+    let import = Button::new("Import\u{2026}").on_press(Term::choose_theme_file).build(k).key("import-theme");
+    theme_rows.push(line(k, "Theme from Ghostty or iTerm2", "", import));
+    if let Some(error) = &term.page.theme_error {
+        theme_rows.push(problem(k, "theme-error", error.clone()));
     }
     let mut colors: Vec<El> = [Part::Background, Part::Text, Part::Cursor]
         .into_iter()
@@ -311,10 +340,11 @@ fn appearance(term: &Term, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         .collect();
     if look.has_custom_colors() {
         let reset = Button::new("Use the theme's colors").on_press(|term: &mut Term, _: &mut Tx| {
-            let theme = crate::theme::named(&term.preferences.look.theme);
-            term.pick_theme(theme);
+            let theme = term.preferences.look.theme.clone();
+            term.pick_theme(&theme);
         });
-        colors.push(row().w_full().py(9.0).child(reset.build(k).key("theme-colors")));
+        let save = Button::new("Save as a theme").on_press(Term::save_theme).build(k).key("save-theme");
+        colors.push(row().w_full().py(9.0).gap(8.0).child(save).child(reset.build(k).key("theme-colors")));
     }
     let shape = CursorShape::ALL.iter().position(|shape| *shape == look.cursor_shape);
     let shapes = SegmentedControl::new(&["Block", "Bar", "Underline"], shape)
@@ -324,7 +354,7 @@ fn appearance(term: &Term, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
         .on_pick(|term: &mut Term, index, _| term.change_look(|look| look.cursor_shape = CursorShape::ALL[index]))
         .build(k);
     vec![
-        section(k, "Theme", vec![grid]),
+        section(k, "Theme", theme_rows),
         section(k, "Your own colors", colors),
         section(
             k,
@@ -339,7 +369,7 @@ fn appearance(term: &Term, k: &Kit, layer: &mut Vec<El>) -> Vec<El> {
 }
 
 /// A small terminal in the theme's colors.
-fn theme_card(k: &Kit, theme: &'static Theme, is_selected: bool) -> El {
+fn theme_card(k: &Kit, theme: &Theme, is_selected: bool) -> El {
     let font = k.ty.mono;
     let word = |word: &str, color: u32| text(word).font(font).color(Color::srgb(color));
     let prompt = row()
@@ -362,17 +392,19 @@ fn theme_card(k: &Kit, theme: &'static Theme, is_selected: bool) -> El {
         .child(row().gap(4.0).children(dots));
     let (name_font, name_color) =
         if is_selected { (k.ty.small_medium, k.c.text_base) } else { (k.ty.small, k.c.text_muted) };
+    let id = theme.id.to_string();
     col()
-        .key(format!("theme-{}", theme.id))
+        .key(format!("theme-{id}"))
+        .w(CARD.0)
         .gap(5.0)
         .items_center()
         .role("radio")
-        .label(theme.name)
+        .label(theme.name.as_ref())
         .checked(is_selected)
         .focusable(true)
-        .on_press(move |term: &mut Term, _: &mut Tx| term.pick_theme(theme))
+        .on_press(move |term: &mut Term, _: &mut Tx| term.pick_theme(&id))
         .child(screen.a11y_hidden())
-        .child(text(theme.name).font(name_font).color(name_color).a11y_hidden())
+        .child(text(theme.name.as_ref()).font(name_font).color(name_color).truncate().max_w(CARD.0).a11y_hidden())
 }
 
 fn color_button(term: &Term, k: &Kit, part: Part, layer: &mut Vec<El>) -> El {

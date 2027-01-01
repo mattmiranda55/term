@@ -15,7 +15,8 @@ use crate::saved::{SavedLayout, SavedWindow};
 use crate::system;
 use crate::tabs::Rect;
 use crate::templates::Template;
-use crate::theme::{CursorShape, Look, MachineColor};
+use crate::theme::{CursorShape, Look, MachineColor, Theme};
+use crate::themes::{self, SavedTheme};
 
 /// Where a window was: its top left corner, its size, and the display's scale, in pixels.
 pub type Frame = (i32, i32, u32, u32, f64);
@@ -32,6 +33,8 @@ type SavedRoom = (i32, [f32; 4], [f32; 4]);
 pub struct Preferences {
     store: Prefs,
     pub look: Look,
+    /// The themes that the user made or imported.
+    pub themes: Vec<Theme>,
     /// How solid the overlay's background is, from 0 to 1.
     pub opacity: f32,
     pub blurs: bool,
@@ -101,10 +104,12 @@ impl Preferences {
         let changes: Vec<SavedRoom> = store.get("roomChanges").unwrap_or_default();
         let profiles: Vec<SavedProfile> = store.get("sshProfiles").unwrap_or_default();
         let templates: Vec<SavedTemplate> = store.get("templates").unwrap_or_default();
+        let own_themes: Vec<SavedTheme> = store.get("themes").unwrap_or_default();
         let hidden: Vec<String> = store.get("hiddenSSHHosts").unwrap_or_default();
         let colors: Vec<(String, String)> = store.get("machineColors").unwrap_or_default();
         Preferences {
             look,
+            themes: own_themes.into_iter().filter_map(themes::load).collect(),
             opacity: store.get("opacity").unwrap_or(0.8),
             blurs: store.get("overlayBlur").unwrap_or(true),
             overlay_edge: Edge::ALL
@@ -176,6 +181,7 @@ impl Preferences {
         let Preferences {
             store,
             look,
+            themes: own_themes,
             opacity,
             blurs,
             overlay_edge,
@@ -216,6 +222,7 @@ impl Preferences {
         let colors: Vec<(String, String)> =
             machine_colors.iter().map(|(machine, color)| (machine.clone(), color.id().to_string())).collect();
         put(store, "theme", Some(look.theme.clone()))?;
+        put(store, "themes", Some(own_themes.iter().map(themes::save).collect::<Vec<_>>()))?;
         put(store, "backgroundColor", look.background)?;
         put(store, "textColor", look.text)?;
         put(store, "cursorColor", look.cursor)?;

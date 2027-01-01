@@ -34,6 +34,7 @@ mod settings;
 mod shells;
 mod tabs;
 mod templates;
+mod themes;
 mod update;
 mod windows;
 
@@ -42,7 +43,7 @@ use desk::Desk;
 
 fn style() -> Style {
     let look = Look::default();
-    pane::style(&look, &look.colors())
+    pane::style(&look, &look.colors(&[]))
 }
 
 fn screen() -> (Shell, Receiver<Vec<u8>>) {

@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use libghostty_vt::color::{Palette, Rgb};
 use libghostty_vt::terminal::CursorStyle;
 use rune::Color;
@@ -9,10 +11,11 @@ pub const FONT: &str = "Paper Mono";
 const TINT: f32 = 0.13;
 
 /// A named set of terminal colors. The colors around the terminal are worked out from these.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
     /// Saved in the settings, so it must not change.
-    pub id: &'static str,
-    pub name: &'static str,
+    pub id: Cow<'static, str>,
+    pub name: Cow<'static, str>,
     pub background: u32,
     pub text: u32,
     pub cursor: u32,
@@ -24,14 +27,15 @@ pub struct Theme {
     pub palette: [u32; 16],
 }
 
-pub fn named(id: &str) -> &'static Theme {
-    THEMES.iter().find(|theme| theme.id == id).unwrap_or(&THEMES[0])
+/// One of Term's themes, or of the user's own.
+pub fn named<'a>(id: &str, own: &'a [Theme]) -> &'a Theme {
+    THEMES.iter().chain(own).find(|theme| theme.id == id).unwrap_or(&THEMES[0])
 }
 
-pub const THEMES: [Theme; 8] = [
+pub static THEMES: [Theme; 8] = [
     Theme {
-        id: "default",
-        name: "Default",
+        id: Cow::Borrowed("default"),
+        name: Cow::Borrowed("Default"),
         background: 0x242424,
         text: 0xffffff,
         cursor: 0xd0d0d0,
@@ -44,8 +48,8 @@ pub const THEMES: [Theme; 8] = [
         ],
     },
     Theme {
-        id: "light",
-        name: "Light",
+        id: Cow::Borrowed("light"),
+        name: Cow::Borrowed("Light"),
         background: 0xffffff,
         text: 0x1f2328,
         cursor: 0x4a4f57,
@@ -59,8 +63,8 @@ pub const THEMES: [Theme; 8] = [
     },
     // Tokyo Night with purple text and a pink cursor.
     Theme {
-        id: "tokyo-night",
-        name: "Tokyo Night",
+        id: Cow::Borrowed("tokyo-night"),
+        name: Cow::Borrowed("Tokyo Night"),
         background: 0x24283b,
         text: 0xbb9af7,
         cursor: 0xff4785,
@@ -74,8 +78,8 @@ pub const THEMES: [Theme; 8] = [
     },
     // The rest use the colors that ship with Ghostty.
     Theme {
-        id: "dracula",
-        name: "Dracula",
+        id: Cow::Borrowed("dracula"),
+        name: Cow::Borrowed("Dracula"),
         background: 0x282a36,
         text: 0xf8f8f2,
         cursor: 0xf8f8f2,
@@ -88,8 +92,8 @@ pub const THEMES: [Theme; 8] = [
         ],
     },
     Theme {
-        id: "nord",
-        name: "Nord",
+        id: Cow::Borrowed("nord"),
+        name: Cow::Borrowed("Nord"),
         background: 0x2e3440,
         text: 0xd8dee9,
         cursor: 0xeceff4,
@@ -102,8 +106,8 @@ pub const THEMES: [Theme; 8] = [
         ],
     },
     Theme {
-        id: "catppuccin",
-        name: "Catppuccin",
+        id: Cow::Borrowed("catppuccin"),
+        name: Cow::Borrowed("Catppuccin"),
         background: 0x1e1e2e,
         text: 0xcdd6f4,
         cursor: 0xf5e0dc,
@@ -116,8 +120,8 @@ pub const THEMES: [Theme; 8] = [
         ],
     },
     Theme {
-        id: "gruvbox",
-        name: "Gruvbox",
+        id: Cow::Borrowed("gruvbox"),
+        name: Cow::Borrowed("Gruvbox"),
         background: 0x282828,
         text: 0xebdbb2,
         cursor: 0xebdbb2,
@@ -130,8 +134,8 @@ pub const THEMES: [Theme; 8] = [
         ],
     },
     Theme {
-        id: "rose-pine",
-        name: "Rosé Pine",
+        id: Cow::Borrowed("rose-pine"),
+        name: Cow::Borrowed("Rosé Pine"),
         background: 0x191724,
         text: 0xe0def4,
         cursor: 0xe0def4,
@@ -266,10 +270,10 @@ impl Look {
         self.background.is_some() || self.text.is_some() || self.cursor.is_some()
     }
 
-    pub fn colors(&self) -> Colors {
-        let theme = named(&self.theme);
+    /// `own` is the themes that the user made or imported.
+    pub fn colors(&self, own: &[Theme]) -> Colors {
+        let theme = named(&self.theme, own);
         let background = self.background.unwrap_or(theme.background);
-        // A custom background can make the theme's text or cursor unreadable, so those give way.
         let readable = |color: u32| {
             let behind = brightness(background);
             if (brightness(color) - behind).abs() > 0.35 {
@@ -280,8 +284,10 @@ impl Look {
                 0x1f2328
             }
         };
-        let text = self.text.unwrap_or_else(|| readable(theme.text));
-        let cursor = self.cursor.unwrap_or_else(|| readable(theme.cursor));
+        // A custom background can make the theme's text or cursor unreadable, so those give way.
+        let fitting = |color: u32| if self.background.is_some() { readable(color) } else { color };
+        let text = self.text.unwrap_or_else(|| fitting(theme.text));
+        let cursor = self.cursor.unwrap_or_else(|| fitting(theme.cursor));
         // Readable even when the custom text color is not, so that the settings can be found again.
         let labels = readable(self.text.or(theme.labels).unwrap_or(text));
 
@@ -394,7 +400,7 @@ fn mixed(color: u32, other: u32, amount: f32) -> u32 {
 }
 
 /// From 0 to 1, as the eye sees it.
-fn brightness(color: u32) -> f32 {
+pub fn brightness(color: u32) -> f32 {
     let [_, r, g, b] = color.to_be_bytes();
     (0.299 * f32::from(r) + 0.587 * f32::from(g) + 0.114 * f32::from(b)) / 255.0
 }

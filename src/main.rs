@@ -42,6 +42,7 @@ mod tabbar;
 mod tabs;
 mod templates;
 mod theme;
+mod themes;
 mod tray;
 mod update;
 mod url;

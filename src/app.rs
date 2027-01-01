@@ -88,7 +88,7 @@ pub struct Term {
 impl Term {
     pub fn new(app: AppHandle<Term>, overlay_handle: Arc<Mutex<Option<WindowHandle>>>) -> Term {
         let preferences = Preferences::open();
-        let colors = preferences.look.colors();
+        let colors = preferences.look.colors(&preferences.themes);
         let mut machines = Machines::new(preferences.profiles.clone(), preferences.hidden_hosts.clone());
         machines.colors.clone_from(&preferences.machine_colors);
         machines.read_config();
@@ -352,7 +352,7 @@ impl Term {
 
     /// Shows the look that is in the preferences.
     pub fn look_changed(&mut self) {
-        self.colors = self.preferences.look.colors();
+        self.colors = self.preferences.look.colors(&self.preferences.themes);
         self.style = pane::style(&self.preferences.look, &self.colors);
         for pane in self.panes.values_mut() {
             pane.restyle(self.style);
@@ -1096,6 +1096,16 @@ pub fn app() -> App<Term> {
                 crate::sample(term);
                 term.page.alerts_blocked = true;
                 term.page.show_tab(4);
+            }),
+            ("own-theme", |term| {
+                crate::sample(term);
+                term.preferences.look.theme = "tokyo-night".to_string();
+                term.preferences.look.background = Some(0x1b2a24);
+                term.look_changed();
+                term.save_theme(&mut rune::Tx::default());
+                term.preferences.look.text = Some(0xffd9a0);
+                term.look_changed();
+                term.page.theme_error = Some("notes.txt is not a theme from Ghostty or iTerm2.".to_string());
             }),
             ("zsh-question", |term| {
                 crate::sample(term);

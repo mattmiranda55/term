@@ -285,11 +285,11 @@ fn a_new_look_changes_what_is_on_the_screen() {
     let mut screen = Screen::showing("hello");
     let before = screen.shell().rows[0].clone();
     let look = crate::theme::Look { theme: "light".to_string(), ..Default::default() };
-    let style = crate::pane::style(&look, &look.colors());
+    let style = crate::pane::style(&look, &look.colors(&[]));
     screen.shell().restyle(style);
     screen.shell().update_rows();
     assert!(!std::rc::Rc::ptr_eq(&screen.shell().rows[0], &before));
-    assert_eq!(screen.shell().background, look.colors().background);
+    assert_eq!(screen.shell().background, look.colors(&[]).background);
 }
 
 /// Presses a key with nothing but Shift held.
