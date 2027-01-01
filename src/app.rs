@@ -683,6 +683,9 @@ impl Term {
         if self.shown_panes().iter().any(|id| self.panes[id].is_searching()) {
             tx.wake_after(FRAME);
         }
+        if self.panes.values().any(|pane| pane.finished.is_some()) {
+            tx.wake_after(FRAME);
+        }
         if self.panes.values().any(Pane::has_changed) {
             self.refresh_after(HIDDEN_REFRESH);
         }

@@ -744,7 +744,7 @@ fn general(term: &Term, k: &Kit) -> Vec<El> {
     let name = "Alert when a long command finishes";
     let commands = switch(k, "alerts-commands", name, alerts_for_commands, Term::toggle_command_alerts);
     let about = "For commands that ran longer than 30 seconds in a terminal you are not looking at. \
-                 Term asks before it adds a few lines to your shell's setup for this.";
+                 zsh and bash need a few lines in their setup for this, and Term asks before it adds them.";
     let mut commands = vec![line(k, name, about, commands)];
     if let Some(error) = &term.page.reports_error {
         commands.push(problem(k, "reports-error", error.clone()));

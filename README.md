@@ -112,7 +112,7 @@ A copy you build yourself opens without the warning.
 - Each terminal keeps about 10,000 lines of history.
 - After you quit, the next start opens the same windows, tabs and splits in the same folders, and connects ssh again. Old output is gone, and programs do not start again, except for the ones in the next point.
 - An AI tool that tells Term how to continue its session opens that session again after a restart. Pi does this since version 1.7. Claude Code, Codex, OpenCode and Gemini CLI do not yet. Turn it off in Settings under General. This works only on macOS for now, and not over ssh.
-- Alerts for long commands are off until you turn them on in Settings under General. They are for commands that ran longer than 30 seconds. zsh and bash 4.4 or newer need a few lines in their setup file, and Term shows you the file and asks before it adds or removes them. fish needs nothing. The bash that comes with macOS is too old.
+- Alerts for long commands are off until you turn them on in Settings under General. They are for commands that ran longer than 30 seconds. zsh and bash 4.4 or newer need a few lines in their setup file, and Term shows you the file and asks before it adds or removes them. In other shells, such as PowerShell and the older bash that comes with macOS, Term watches the programs that run. It does not notice commands that the shell runs itself there, and on macOS it cannot tell whether a program failed.
 - Closing the last window leaves the app running. Click the Dock icon to open one again.
 
 ## Build for macOS
@@ -137,7 +137,7 @@ To build it yourself, install [rustup](https://rustup.rs), the Visual Studio C++
 cargo build --release
 ```
 
-The installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php) from `installer/Term.iss`. After each build, GitHub Actions installs Term, opens it, types a command, brings back a past one, splits the terminal, opens the overlay, takes pictures of the screen, installs over it and uninstalls it (`installer/test.ps1`).
+The installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php) from `installer/Term.iss`. After each build, GitHub Actions installs Term, opens it, types a command, brings back a past one, opens a tab in the same folder, opens a file with a click, closes a terminal with a running program, splits it, opens the overlay, takes pictures of the screen, installs over it and uninstalls it (`installer/test.ps1`).
 
 Term starts Command Prompt unless you pick another shell, such as Git Bash or PowerShell, in Settings under General.
 
@@ -146,11 +146,8 @@ Shortcuts use Ctrl+Shift in place of Cmd, and Alt in place of Shift or Option. T
 The Windows version compiles, but it has not been used on a PC yet. These are missing there:
 
 - "Make room".
-- Opening files with a click.
 - Continuing AI sessions after a restart.
-- Alerts for long commands in Command Prompt and PowerShell.
-- Reading which folder a shell is in. New tabs, splits, layouts and reopened windows all start in the start folder from the settings.
-- Reading which program a shell is running. Term does not notice an ssh connection that you type yourself, does not ask before closing a running program, and loses track of AI tools. Reconnect types its command right away, even while ssh is still open.
+- Reading which folder PowerShell is in, because PowerShell does not tell Windows. New tabs and splits from it start in the start folder from the settings, unless a program is running.
 
 ## Decisions
 
@@ -162,6 +159,7 @@ The Windows version compiles, but it has not been used on a PC yet. These are mi
 - Closing a window, tab or split ends its shell and everything running in it. Hiding the overlay does not.
 - AI tools tell Term whether they are working, need you or are done through the program status messages (OSC 7501), an open standard. Claude Code, Codex, Copilot CLI, OpenCode, Pi, Crush, Goose, Qwen Code and OpenClaw send them. There is nothing to install in them, and nothing in Term is made for only one of them.
 - Programs that send no status can still send a notification (OSC 9 or OSC 777) or ring the bell. Both mark the terminal until you look at it, and a notification also becomes an alert. Gemini CLI sends notifications once `general.enableNotifications` is on in its settings. Neither one says whether the program needs you or is done, so Term does not guess. They are ignored from a program that sends a status.
+- On Windows, Term never looks for a file on another machine that a program printed, such as `\\server\file`, because looking already sends your login there.
 - Programs tell Term how to continue them through the Program Resume Protocol (OSC 7577), also an open standard. Term only believes a program that runs in that terminal and knows its secret token. The command goes to the program without passing through the shell, so nothing in it can run as something else.
 - Shells report their commands through OSC 133, which other terminals use too.
 - The app is signed ad hoc, never with a certificate.

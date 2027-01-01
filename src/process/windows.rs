@@ -15,6 +15,7 @@ const QUERY: u32 = 0x0400;
 const READ_MEMORY: u32 = 0x0010;
 const TERMINATE: u32 = 0x0001;
 const PROCESS_IDS: i32 = 3;
+const STILL_RUNNING: u32 = 259;
 
 #[repr(C)]
 #[derive(Default)]
@@ -63,6 +64,7 @@ unsafe extern "system" {
     fn AssignProcessToJobObject(job: RawHandle, process: RawHandle) -> i32;
     fn QueryInformationJobObject(job: RawHandle, kind: i32, data: *mut c_void, size: u32, used: *mut u32) -> i32;
     fn OpenProcess(access: u32, inherits: i32, process: u32) -> RawHandle;
+    fn GetExitCodeProcess(process: RawHandle, code: *mut u32) -> i32;
     fn TerminateProcess(process: RawHandle, code: u32) -> i32;
     fn GetProcessTimes(process: RawHandle, started: *mut u64, ended: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
     fn QueryFullProcessImageNameW(process: RawHandle, flags: u32, name: *mut u16, length: *mut u32) -> i32;
@@ -263,6 +265,23 @@ pub fn folder(process: i32) -> Option<String> {
     // Windows ends every folder with a backslash, and only a drive needs it.
     let short = folder.trim_end_matches('\\');
     Some(if short.ends_with(':') { format!("{short}\\") } else { short.to_string() }).filter(|folder| !folder.is_empty())
+}
+
+/// A process to look at again later. Windows keeps how it ended for as long as this is held.
+pub struct Watched(OwnedHandle);
+
+impl Watched {
+    pub fn new(process: i32) -> Option<Watched> {
+        open(process, QUERY).map(Watched)
+    }
+
+    /// None while it runs, and then whether it failed.
+    pub fn has_failed(&self) -> Option<bool> {
+        let mut code = STILL_RUNNING;
+        // SAFETY: the handle is open, and the code has room.
+        unsafe { GetExitCodeProcess(self.0.as_raw_handle(), &mut code) };
+        (code != STILL_RUNNING).then_some(code != 0)
+    }
 }
 
 pub fn end(process: i32) {

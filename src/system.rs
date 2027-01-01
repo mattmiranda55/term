@@ -36,7 +36,8 @@ pub fn ask(question: &str, detail: &str, action: &str, other: &str) -> bool {
     #[cfg(not(test))]
     {
         use rune::{MessageButton, MessageDialog};
-        let dialog = MessageDialog::warning(question).detail(detail);
+        // Without a title, Windows writes "Error" there.
+        let dialog = MessageDialog::warning(question).title("Term").detail(detail);
         let buttons = [MessageButton::default_action(action), MessageButton::cancel(other)];
         dialog.buttons(buttons).show() == Some(0)
     }

@@ -85,7 +85,7 @@ impl State {
 }
 
 /// A command counts as long after this.
-const LONG_COMMAND: Duration = if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(30) };
+pub const LONG_COMMAND: Duration = if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(30) };
 
 /// A long command that ended.
 #[derive(Clone, Debug, PartialEq)]
@@ -158,6 +158,7 @@ struct Shared {
     screen: Mutex<Screen>,
     news: Arc<Mutex<News>>,
     records: Arc<Mutex<Records>>,
+    tells_commands: Arc<AtomicBool>,
     changed: AtomicBool,
     ended: AtomicBool,
 }
@@ -226,6 +227,7 @@ struct Listener {
     records: Arc<Mutex<Records>>,
     /// The command that is running, and since when.
     command: Option<(String, Instant)>,
+    tells_commands: Arc<AtomicBool>,
 }
 
 impl OnPtyWrite for Listener {
@@ -297,6 +299,7 @@ impl OnProgramStatus for Listener {
 
 impl OnSemanticPrompt for Listener {
     fn on_semantic_prompt<'t>(&mut self, _: &'t Terminal<'_>, step: SemanticPrompt<'t>) {
+        self.tells_commands.store(true, Ordering::Release);
         match step.kind() {
             Ok(SemanticPromptKind::OutputStart) => {
                 let command = String::from_utf8_lossy(step.command());
@@ -429,8 +432,16 @@ impl Shell {
         let mut terminal = Terminal::new(columns, rows).unwrap();
         let news = Arc::<Mutex<News>>::default();
         let records = Arc::<Mutex<Records>>::default();
+        let tells_commands = Arc::<AtomicBool>::default();
+        let listener = Listener {
+            input: input.clone(),
+            news: news.clone(),
+            records: records.clone(),
+            command: None,
+            tells_commands: tells_commands.clone(),
+        };
         terminal
-            .register_effects(Listener { input: input.clone(), news: news.clone(), records: records.clone(), command: None })
+            .register_effects(listener)
             .and_then(|effects| effects.with_on_pty_write())
             .and_then(|effects| effects.with_on_title_changed())
             .and_then(|effects| effects.with_on_bell())
@@ -454,6 +465,7 @@ impl Shell {
                 screen: Mutex::new(Screen(terminal)),
                 news,
                 records,
+                tells_commands,
                 changed: AtomicBool::new(false),
                 ended: AtomicBool::new(false),
             }),
@@ -852,6 +864,11 @@ impl Shell {
         process::name(self.program()?)
     }
 
+    /// Whether the shell has said when a command starts or ends.
+    pub fn tells_commands(&self) -> bool {
+        self.shared.tells_commands.load(Ordering::Acquire)
+    }
+
     /// The full command line of that program.
     pub fn running_command(&self) -> Option<Vec<String>> {
         process::arguments(self.program()?)
@@ -932,13 +949,13 @@ impl Shell {
     }
 
     #[cfg(unix)]
-    fn program(&self) -> Option<i32> {
+    pub fn program(&self) -> Option<i32> {
         let shell = self.process.as_ref()?.child.process_id()? as i32;
         self.foreground().filter(|pid| *pid != shell)
     }
 
     #[cfg(windows)]
-    fn program(&self) -> Option<i32> {
+    pub fn program(&self) -> Option<i32> {
         self.running()?.1
     }
 

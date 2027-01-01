@@ -9,7 +9,7 @@ use std::time::Duration;
 use portable_pty::CommandBuilder;
 
 use super::desk::Desk;
-use crate::reports::{Setup, Support, support};
+use crate::reports::{Setup, Support, Watch, support};
 use crate::shell::{Finished, Shell, State};
 use crate::system;
 use crate::tabs::PaneId;
@@ -139,11 +139,11 @@ fn each_shell_has_its_own_file() {
     assert_eq!(setup("/bin/zsh", &home).file, home.0.join(".zshrc"));
     fs::write(home.0.join(".zshenv"), "ZDOTDIR=$HOME/zsh").unwrap();
     assert_eq!(setup("/bin/zsh", &home).file, home.0.join("zsh/.zshrc"));
-    assert_eq!(support("/opt/homebrew/bin/fish", &home.0), Support::Own);
-    assert!(matches!(support("/bin/csh", &home.0), Support::None(_)));
+    assert_eq!(support("/opt/homebrew/bin/fish", &home.0), Support::Nothing);
+    assert_eq!(support("/bin/csh", &home.0), Support::Nothing);
     // macOS has version 3.2.
     #[cfg(target_os = "macos")]
-    assert!(matches!(support("/bin/bash", &home.0), Support::None(_)));
+    assert_eq!(support("/bin/bash", &home.0), Support::Nothing);
 }
 
 fn next_finished(shell: &mut Shell) -> Finished {
@@ -178,4 +178,31 @@ fn zsh_reports_its_commands() {
     // It can still write to its home folder until then.
     shell.text("exit\r");
     super::wait_until(&mut shell, Shell::has_ended);
+}
+
+/// As in Command Prompt, PowerShell and the bash that comes with macOS.
+#[test]
+fn a_shell_that_says_nothing_is_watched() {
+    let mut command = CommandBuilder::new("/bin/sh");
+    command.args(["-i"]);
+    command.env("PS1", "ready> ");
+    let mut shell = Shell::start(80, 10, super::style(), command, Arc::new(|| {}));
+    super::wait_until(&mut shell, |shell| super::shows(shell, "ready>"));
+    let watch = RefCell::new(None);
+    let mut next = |line: &str| {
+        let found = RefCell::new(None);
+        shell.text(line);
+        super::wait_until(&mut shell, |shell| {
+            found.replace(Watch::look(&mut watch.borrow_mut(), shell));
+            found.borrow().is_some()
+        });
+        found.into_inner().unwrap()
+    };
+    let finished = next("sleep 0.2\r");
+    assert_eq!((finished.command.as_str(), finished.has_failed), ("sleep 0.2", false));
+    assert!(finished.took >= Duration::from_millis(100));
+    // A stopped program has not ended, so only the second one counts.
+    assert_eq!(next("sleep 5\r\x1asleep 0.3\r").command, "sleep 0.3");
+    shell.write_to_screen(b"\x1b]133;A\x07");
+    assert!(shell.tells_commands());
 }

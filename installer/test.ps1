@@ -13,6 +13,8 @@ Check "the app is there" (Test-Path $app)
 Check "it is in the Start menu" (Test-Path $link)
 Check "it is under Installed apps" ((Entry).DisplayVersion)
 
+New-Item -ItemType Directory -Force "$env:APPDATA\com.mattmiranda55.term" | Out-Null
+Set-Content "$env:APPDATA\com.mattmiranda55.term\prefs.json" '{"alertsForCommands": true}'
 $term = Start-Process $app -PassThru -RedirectStandardError build\term-errors.txt
 Start-Sleep 10
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -93,21 +95,32 @@ Check "closing asks while a program runs" ((Shells) -eq 2)
 Press '^c'
 Press '^+w'
 Check "closing does not ask at the prompt" ((Shells) -eq 1)
+# It goes on in the background during the next steps.
+Press 'ping -n 33 127.0.0.1{ENTER}'
+Press '^+t'
 Press '^+d'
 Picture "6-split"
-Check "a split starts a shell" ((Shells) -eq 2)
+Check "a split starts a shell" ((Shells) -eq 3)
 Press '^`'
 # The first time takes a while without a graphics card.
 Start-Sleep 4
 Picture "7-overlay"
-Check "the overlay starts a shell" ((Shells) -eq 3)
+Check "the overlay starts a shell" ((Shells) -eq 4)
 Press '^`'
 $before = Windows
 Press '^+,'
 Start-Sleep 2
 Picture "8-settings"
 Check "the settings open" ((Windows) -eq $before + 1)
+function Finished {
+    $window = [System.Windows.Automation.AutomationElement]::FromHandle($term.MainWindowHandle)
+    $all = $window.FindAll("Descendants", [System.Windows.Automation.Condition]::TrueCondition)
+    @($all | Where-Object { $_.Current.Name -eq "Windows, finished" }).Count -gt 0
+}
 $term.Refresh()
+for ($i = 0; $i -lt 30 -and -not (Finished); $i++) { Start-Sleep 1 }
+Picture "9-finished"
+Check "a long command in another tab is marked when it ends" (Finished)
 Check "Term still runs after that" (-not $term.HasExited)
 
 # The installer runs over the open app, as an update would.

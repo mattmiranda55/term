@@ -1,11 +1,15 @@
-//! Sets up the user's shell to tell Term when a command starts and ends (OSC 133), for the alerts about long commands.
+//! Knows when commands start and end, for the alerts about long ones. Some shells tell it (OSC 133), and zsh and bash do
+//! after a few lines in their setup. In the others, Term watches the programs that run.
 
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Instant;
 
 use crate::app::Term;
+use crate::process::Watched;
+use crate::shell::{Finished, LONG_COMMAND, Shell};
 use crate::shells;
 use crate::system;
 
@@ -24,19 +28,42 @@ pub struct Setup {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Support {
-    /// The shell tells about its commands on its own.
-    Own,
+    /// Nothing. The shell tells about its commands on its own, or Term watches its programs.
+    Nothing,
     Lines(Setup),
-    /// Why it does not work.
-    None(String),
+}
+
+/// The program in a shell that does not tell about its commands.
+pub struct Watch {
+    process: i32,
+    program: Watched,
+    command: String,
+    since: Instant,
+}
+
+impl Watch {
+    /// Call this often. Returns the program that was there the last time, when it took long and has ended.
+    pub fn look(watch: &mut Option<Watch>, shell: &Shell) -> Option<Finished> {
+        let now = shell.program().filter(|_| !shell.tells_commands());
+        if watch.as_ref().map(|watch| watch.process) == now {
+            return None;
+        }
+        let start = |process| {
+            let (program, words) = (Watched::new(process)?, shell.running_command()?);
+            Some(Watch { process, program, command: words.join(" "), since: Instant::now() })
+        };
+        let old = std::mem::replace(watch, now.and_then(start))?;
+        let took = old.since.elapsed();
+        // One that was stopped or went to the background is still there.
+        let has_failed = old.program.has_failed()?;
+        (took >= LONG_COMMAND).then_some(Finished { command: old.command, has_failed, took })
+    }
 }
 
 /// What a shell needs to tell about its commands.
 pub fn support(shell: &str, home: &Path) -> Support {
     let name = Path::new(shell).file_stem().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default();
     match name.as_str() {
-        // Since version 4.
-        "fish" => Support::Own,
         "zsh" => {
             // The user can keep zsh's files somewhere else.
             let folder = ask(shell, "print -rn -- $ZDOTDIR", home).filter(|folder| !folder.is_empty());
@@ -45,15 +72,17 @@ pub fn support(shell: &str, home: &Path) -> Support {
         }
         "bash" => {
             let version = ask(shell, "echo $((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1]))", home);
+            // An older one, such as the one that comes with macOS, cannot tell.
             if version.and_then(|version| version.trim().parse::<u32>().ok()).is_none_or(|version| version < 404) {
-                return Support::None("This needs bash 4.4 or newer. The one that comes with macOS is older.".to_string());
+                return Support::Nothing;
             }
             // Term starts bash as a login shell, which reads only the first of these.
             let files = [".bash_profile", ".bash_login", ".profile"].map(|name| home.join(name));
             let file = files.iter().find(|file| file.exists()).unwrap_or(&files[0]).clone();
             Support::Lines(Setup { file, lines: BASH })
         }
-        _ => Support::None(format!("This works with zsh, bash and fish, but not with {name}.")),
+        // Fish tells on its own since version 4.
+        _ => Support::Nothing,
     }
 }
 
@@ -134,7 +163,6 @@ impl Term {
                     return setup.remove();
                 }
             }
-            Support::None(reason) if turns_on => return Err(reason),
             _ => {}
         }
         self.preferences.alerts_for_commands = turns_on;

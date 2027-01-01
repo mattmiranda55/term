@@ -14,6 +14,7 @@ use crate::files::{self, Editor, Folders};
 use crate::keys::{self, Stroke};
 use crate::app::Term;
 use crate::machines::{Connection, Machines};
+use crate::reports::Watch;
 use crate::resume::{self, Program, Programs};
 use crate::search::Finder;
 use crate::session::{Facts, Kind, Session};
@@ -66,6 +67,9 @@ pub struct Pane {
     /// The process that it was typed into.
     typed_into: Option<i32>,
     title: Option<String>,
+    watch: Option<Watch>,
+    /// A long command that `watch` saw ending, until the next look at the news.
+    pub finished: Option<Finished>,
     status: Option<ProgramStatus>,
     pub status_since: Instant,
     connection: Option<Connection>,
@@ -169,6 +173,8 @@ impl Pane {
             typed: Some(String::new()),
             typed_into: None,
             title: None,
+            watch: None,
+            finished: None,
             status: None,
             status_since: Instant::now(),
             connecting_until: connection.as_ref().map(|_| Instant::now() + CONNECTING),
@@ -358,7 +364,7 @@ impl Pane {
         } else if news.bell {
             found.session |= self.notice(None);
         }
-        if let Some(finished) = news.finished.filter(|_| hears_commands) {
+        if let Some(finished) = news.finished.or(self.finished.take()).filter(|_| hears_commands) {
             let is_new = self.finish(finished);
             (found.status, found.session) = (found.status || is_new, found.session || is_new);
         }
@@ -413,6 +419,9 @@ impl Pane {
         }
         if let (Some(programs), Some(shell)) = (&mut self.programs, &self.shell) {
             programs.check(|process| shell.owner(process));
+        }
+        if let Some(shell) = &self.shell {
+            self.finished = Watch::look(&mut self.watch, shell).or(self.finished.take());
         }
         let program = self.running_program();
         if program.is_none() && self.reconnecting_until.take().is_some_and(|until| Instant::now() < until) {

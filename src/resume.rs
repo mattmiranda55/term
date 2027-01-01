@@ -2,6 +2,7 @@
 //! session (OSC 7577, https://www.superlogical.com/rex/docs/build/program-resume), and Term runs that the next time.
 
 use std::collections::BTreeMap;
+#[cfg(unix)]
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -230,6 +231,7 @@ impl Program {
         Ok(format!(" {line}"))
     }
 
+    #[cfg(unix)]
     pub fn read(path: &Path) -> std::io::Result<Program> {
         let text = std::fs::read_to_string(path)?;
         std::fs::remove_file(path)?;

@@ -1,9 +1,9 @@
 //! Reads what is running in a terminal.
 
 #[cfg(target_os = "macos")]
-pub use system::{arguments, end, end_all, folder, name, owner};
+pub use system::{Watched, arguments, end, end_all, folder, name, owner};
 #[cfg(windows)]
-pub use windows::{arguments, end, folder, name};
+pub use windows::{Watched, arguments, end, folder, name};
 
 /// What the programs in a terminal have in common: the terminal's file on macOS, and a job on Windows.
 #[cfg(target_os = "macos")]
@@ -86,6 +86,20 @@ mod system {
         let is_own = read == size && info.e_tdev == device && info.pbi_uid == unsafe { libc::getuid() };
         let started = info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec;
         is_own.then(|| Owner { started, folder: folder(pid) })
+    }
+
+    /// A process to look at again later.
+    pub struct Watched(i32);
+
+    impl Watched {
+        pub fn new(pid: i32) -> Option<Watched> {
+            Some(Watched(pid))
+        }
+
+        /// None while it runs, and then whether it failed. macOS tells that only to the shell.
+        pub fn has_failed(&self) -> Option<bool> {
+            (unsafe { libc::kill(self.0, 0) } != 0).then_some(false)
+        }
     }
 
     /// Asks a process to end.
