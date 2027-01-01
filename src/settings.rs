@@ -30,6 +30,8 @@ pub const KEY: &str = "settings";
 /// The tab with the templates.
 const TEMPLATES: usize = 3;
 const SIZE: (f32, f32) = (520.0, 640.0);
+/// The space above the tabs. On macOS the red, yellow and green buttons are there, drawn over the page.
+const ABOVE_TABS: f32 = if cfg!(target_os = "macos") { 36.0 } else { 14.0 };
 const FONT_SIZES: std::ops::RangeInclusive<f32> = 9.0..=28.0;
 const CARD: (f32, f32) = (108.0, 58.0);
 
@@ -251,7 +253,7 @@ pub fn view(term: &Term, cx: &mut Cx<Term>) -> El {
         .w_full()
         .h_full()
         .fill(k.c.page)
-        .child(row().w_full().justify_center().py(14.0).shrink_by(0.0).child(tabs))
+        .child(row().w_full().justify_center().pt(ABOVE_TABS).pb(14.0).shrink_by(0.0).child(tabs))
         .child(page);
     rune_kit_core::root(window, layer)
 }

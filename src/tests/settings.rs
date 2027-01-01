@@ -147,3 +147,13 @@ fn the_standard_font_comes_with_term() {
         assert_eq!(rune::text::add_font(bytes), [look.font.as_str()]);
     }
 }
+
+/// The red, yellow and green buttons are in the top 28 points, and pictures do not show them.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_tabs_are_below_the_buttons_of_the_window() {
+    let mut desk = Desk::new();
+    open_settings(&mut desk);
+    let (_, middle) = desk.find("tabs");
+    assert!(middle - 15.0 > 28.0, "the middle of the tabs is at {middle}");
+}
