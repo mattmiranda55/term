@@ -464,7 +464,7 @@ impl Pane {
 
     /// The folder on this machine, even while the terminal is connected to another one.
     pub fn folder(&self) -> Option<String> {
-        // On Windows only the folder that it started in is known, and the user has most likely left that.
+        // PowerShell does not tell where it is, and the user has most likely left the last folder that is known.
         let is_known = !cfg!(windows) && self.session.kind != Kind::Remote;
         let known = || is_known.then(|| self.session.location.clone());
         self.shell.as_ref().and_then(Shell::folder).or_else(known)
@@ -710,7 +710,7 @@ impl Pane {
 
     fn link_at(&self, at: (f32, f32)) -> Option<Url> {
         // The names on another machine say nothing about the files here.
-        let is_here = cfg!(target_os = "macos") && self.session.target.is_none();
+        let is_here = self.session.target.is_none();
         let folders = self.folder().filter(|_| is_here).map(|folder| Folders::new(&folder));
         self.shell.as_ref()?.url_at(at, folders.as_ref())
     }

@@ -30,6 +30,27 @@ function Windows {
     [System.Windows.Automation.AutomationElement]::RootElement.FindAll("Children", $is_term).Count
 }
 function Shells { @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($term.Id)" | Where-Object Name -eq "cmd.exe").Count }
+Add-Type -Namespace Native -Name Input -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint data, System.UIntPtr extra);
+[DllImport("user32.dll")] public static extern void keybd_event(byte key, byte code, uint what, System.UIntPtr extra);
+'@
+# Holds Ctrl and clicks near the left edge of the window, halfway down.
+function Click-Link {
+    $term.Refresh()
+    $window = [System.Windows.Automation.AutomationElement]::FromHandle($term.MainWindowHandle).Current.BoundingRectangle
+    $at = [int]($window.X + 30), [int]($window.Y + $window.Height / 2)
+    $none = [UIntPtr]::Zero
+    [Native.Input]::SetCursorPos($at[0], $at[1]) | Out-Null
+    Start-Sleep 1
+    [Native.Input]::keybd_event(0x11, 0, 0, $none)
+    Start-Sleep 1
+    [Native.Input]::mouse_event(2, 0, 0, 0, $none)
+    [Native.Input]::mouse_event(4, 0, 0, 0, $none)
+    Start-Sleep 1
+    [Native.Input]::keybd_event(0x11, 0, 2, $none)
+    Start-Sleep 2
+}
 Picture "1-open"
 Get-Content build\term-errors.txt
 $term.Refresh()
@@ -52,19 +73,39 @@ Press '{ENTER}'
 Check "a past command waits for Return" (-not (Test-Path "$env:TEMP\recalled.txt"))
 Press '{ENTER}'
 Check "a past command runs" ((Get-Content "$env:TEMP\recalled.txt" -ErrorAction SilentlyContinue) -eq "recalled")
+Press 'cd /d C:\Windows{ENTER}'
+Press '^+t'
+Press 'cd> "{%}TEMP{%}\folder.txt"{ENTER}'
+Check "a new tab starts in the same folder" ((Get-Content "$env:TEMP\folder.txt" -ErrorAction SilentlyContinue) -eq "C:\Windows")
+Press 'for /l {%}i in {(}1,1,60{)} do @echo win.ini{ENTER}'
+Click-Link
+Picture "4-link"
+$editor = Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq $term.Id -and $_.CommandLine -like "*win.ini*" }
+Check "a click opens a file in an editor" ($editor.Count -eq 1 -or $editor.ProcessId)
+$editor | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+(New-Object -ComObject WScript.Shell).AppActivate($term.Id) | Out-Null
+Start-Sleep 1
+Press 'ping -n 60 127.0.0.1{ENTER}'
+Press '^+w'
+Picture "5-question"
+Press '{ESC}'
+Check "closing asks while a program runs" ((Shells) -eq 2)
+Press '^c'
+Press '^+w'
+Check "closing does not ask at the prompt" ((Shells) -eq 1)
 Press '^+d'
-Picture "4-split"
+Picture "6-split"
 Check "a split starts a shell" ((Shells) -eq 2)
 Press '^`'
 # The first time takes a while without a graphics card.
 Start-Sleep 4
-Picture "5-overlay"
+Picture "7-overlay"
 Check "the overlay starts a shell" ((Shells) -eq 3)
 Press '^`'
 $before = Windows
 Press '^+,'
 Start-Sleep 2
-Picture "6-settings"
+Picture "8-settings"
 Check "the settings open" ((Windows) -eq $before + 1)
 $term.Refresh()
 Check "Term still runs after that" (-not $term.HasExited)

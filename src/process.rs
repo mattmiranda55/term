@@ -1,6 +1,18 @@
-//! Reads what is running in a terminal. Windows has no way to ask for these yet, so there they return nothing.
+//! Reads what is running in a terminal.
 
-pub use system::{arguments, end_all, folder, name, owner};
+#[cfg(target_os = "macos")]
+pub use system::{arguments, end, end_all, folder, name, owner};
+#[cfg(windows)]
+pub use windows::{arguments, end, folder, name};
+
+/// What the programs in a terminal have in common: the terminal's file on macOS, and a job on Windows.
+#[cfg(target_os = "macos")]
+pub type Terminal = std::path::PathBuf;
+#[cfg(windows)]
+pub type Terminal = windows::Terminal;
+
+#[cfg(windows)]
+mod windows;
 
 /// A process that reported something to its terminal.
 pub struct Owner {
@@ -76,6 +88,11 @@ mod system {
         is_own.then(|| Owner { started, folder: folder(pid) })
     }
 
+    /// Asks a process to end.
+    pub fn end(pid: i32) {
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+
     /// Ends every process on a terminal, including background jobs.
     pub fn end_all(terminal: &Path) {
         let Ok(device) = terminal.metadata() else { return };
@@ -88,27 +105,4 @@ mod system {
             unsafe { libc::kill(pid, libc::SIGHUP) };
         }
     }
-}
-
-#[cfg(not(target_os = "macos"))]
-mod system {
-    use std::path::Path;
-
-    pub fn name(_: i32) -> Option<String> {
-        None
-    }
-
-    pub fn arguments(_: i32) -> Option<Vec<String>> {
-        None
-    }
-
-    pub fn folder(_: i32) -> Option<String> {
-        None
-    }
-
-    pub fn owner(_: i32, _: &Path) -> Option<super::Owner> {
-        None
-    }
-
-    pub fn end_all(_: &Path) {}
 }

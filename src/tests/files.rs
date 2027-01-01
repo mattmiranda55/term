@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use super::desk::COMMAND;
 use super::input::Screen;
 use crate::files::tests::opened;
-use crate::files::{Editor, Folders, from_address};
+use crate::files::{Editor, Folders, from_address, local, split_place};
 use crate::session::Kind;
 use crate::ssh::Target;
 
@@ -64,6 +64,23 @@ fn file_names_are_found_in_the_output_of_tools() {
     // Git names files from the top of the repository, whatever folder the shell is in.
     assert_eq!(found(&repository, "src", "src/a^pp.rs"), app("src/app.rs", None, None));
     assert_eq!(found(&repository, "src", "a^pp.rs"), app("app.rs", None, None));
+}
+
+/// Runs on every system, because only the names count.
+#[test]
+fn names_on_windows_stay_on_this_machine() {
+    let on_windows = |name| local(name, true);
+    for elsewhere in [r"\\web1\share\a", "//web1/share/a", r"/\web1\a", r"\\?\UNC\web1\a", r"\??\UNC\web1\a", r"\\.\pipe\a"] {
+        assert_eq!(on_windows(elsewhere), None, "{elsewhere}");
+    }
+    assert_eq!(on_windows("/c/dev/shop/a.rs").unwrap(), "c:/dev/shop/a.rs");
+    assert_eq!(on_windows(r"src\a.rs").unwrap(), r"src\a.rs");
+    assert_eq!(on_windows("/").unwrap(), "/");
+    assert_eq!(local("//a", false).unwrap(), "//a");
+    assert_eq!(split_place(r"C:\dev\a.rs:42:7"), Some((r"C:\dev\a.rs", "42:7")));
+    assert_eq!(split_place(r"C:\dev\a.rs(4,9)"), Some((r"C:\dev\a.rs", "4,9)")));
+    assert_eq!(split_place(r"C:\dev\a.rs"), None);
+    assert_eq!(split_place("a:42"), Some(("a", "42")));
 }
 
 #[test]

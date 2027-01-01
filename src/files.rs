@@ -45,6 +45,7 @@ impl Editor {
     }
 
     /// The program inside the app that opens a file at a line.
+    #[cfg(target_os = "macos")]
     fn program(self) -> Option<PathBuf> {
         let inside = match self {
             Editor::VsCode => "Visual Studio Code.app/Contents/Resources/app/bin/code",
@@ -60,18 +61,39 @@ impl Editor {
         folders.into_iter().map(|folder| folder.join(inside)).find(|program| program.is_file())
     }
 
+    #[cfg(windows)]
+    fn program(self) -> Option<PathBuf> {
+        let places: &[(&str, &str)] = match self {
+            Editor::VsCode => &[
+                ("LOCALAPPDATA", r"Programs\Microsoft VS Code\Code.exe"),
+                ("ProgramFiles", r"Microsoft VS Code\Code.exe"),
+            ],
+            Editor::Cursor => &[("LOCALAPPDATA", r"Programs\cursor\Cursor.exe")],
+            Editor::Zed => &[("LOCALAPPDATA", r"Programs\Zed\bin\zed.exe")],
+            Editor::Standard => &[("SystemRoot", r"System32\notepad.exe")],
+        };
+        let mut places = places.iter().filter_map(|(folder, inside)| Some(Path::new(&std::env::var(folder).ok()?).join(inside)));
+        places.find(|program| program.is_file())
+    }
+
     pub fn installed() -> Vec<Editor> {
         Editor::ALL.into_iter().filter(|editor| editor.program().is_some()).collect()
     }
 }
 
+/// Explorer reads what follows in its own way, so these words must reach it as they are.
+const SELECT: &str = "/select,";
+
 /// The words that open a place. Terminal output picks the place, so a file is only ever shown in an editor and never
-/// started, and a folder is only selected in Finder because an app is a folder too.
+/// started, and a folder is only selected in Finder or Explorer because an app is a folder too.
 fn command(place: &Place, editor: Editor) -> Option<Vec<String>> {
     let path = place.path.to_str()?.to_string();
-    let open = "/usr/bin/open".to_string();
     if place.path.is_dir() {
-        return Some(vec![open, "-R".to_string(), path]);
+        return if cfg!(windows) {
+            Some(vec![format!(r"{}\explorer.exe", std::env::var("SystemRoot").ok()?), format!("{SELECT}\"{path}\"")])
+        } else {
+            Some(vec!["/usr/bin/open".to_string(), "-R".to_string(), path])
+        };
     }
     if !place.path.is_file() {
         return None;
@@ -80,7 +102,8 @@ fn command(place: &Place, editor: Editor) -> Option<Vec<String>> {
     let place = [Some(path.clone()), place.line.map(|line| line.to_string()), place.column.map(|column| column.to_string())];
     let place = place.into_iter().flatten().collect::<Vec<_>>().join(":");
     Some(match editor {
-        Editor::Standard => vec![open, "-t".to_string(), path],
+        Editor::Standard if cfg!(windows) => vec![program, path],
+        Editor::Standard => vec![program, "-t".to_string(), path],
         Editor::VsCode | Editor::Cursor => vec![program, "--goto".to_string(), place],
         Editor::Zed => vec![program, place],
     })
@@ -94,11 +117,49 @@ pub fn open(place: &Place, editor: Editor) -> bool {
     if system::is_offscreen() {
         return true;
     }
+    let mut command = Command::new(&words[0]);
+    for word in &words[1..] {
+        #[cfg(windows)]
+        if word.starts_with(SELECT) {
+            std::os::windows::process::CommandExt::raw_arg(&mut command, word);
+            continue;
+        }
+        command.arg(word);
+    }
     let quiet = || Stdio::null();
-    let child = Command::new(&words[0]).args(&words[1..]).stdin(quiet()).stdout(quiet()).stderr(quiet()).spawn();
-    let Ok(mut child) = child else { return false };
+    let Ok(mut child) = command.stdin(quiet()).stdout(quiet()).stderr(quiet()).spawn() else { return false };
     std::thread::spawn(move || child.wait());
     true
+}
+
+/// A name as this system writes it. On Windows, looking for a file on another machine would already send it the user's
+/// name and a form of the password, and any program can print such a name. So those are never looked for.
+pub fn local(name: &str, is_windows: bool) -> Option<String> {
+    if !is_windows {
+        return Some(name.to_string());
+    }
+    let is_slash = |letter: char| letter == '/' || letter == '\\';
+    if name.contains('?') || name.starts_with(is_slash) && name[1..].starts_with(is_slash) {
+        return None;
+    }
+    // Git Bash writes C:\Users as /c/Users.
+    let mut letters = name.chars();
+    match (letters.next(), letters.next(), letters.next()) {
+        (Some('/'), Some(drive), Some('/')) if drive.is_ascii_alphabetic() => Some(format!("{drive}:{}", &name[2..])),
+        _ => Some(name.to_string()),
+    }
+}
+
+/// Whether a name starts as C:\ or C:/ does.
+fn has_drive(name: &str) -> bool {
+    matches!(name.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
+}
+
+/// The name and the numbers in `src/app.rs:42:7` and `src/app.rs(42,7)`.
+pub fn split_place(word: &str) -> Option<(&str, &str)> {
+    let skipped = if has_drive(word) { 2 } else { 0 };
+    let end = skipped + word[skipped..].find(':').or_else(|| word[skipped..].find('('))?;
+    Some((&word[..end], &word[end + 1..]))
 }
 
 /// Where the names in a terminal's text start from.
@@ -120,12 +181,12 @@ impl Folders {
         }
         let exists = |path: PathBuf| path.exists().then_some(path);
         if let Some(rest) = name.strip_prefix("~/") {
-            return exists(std::env::home_dir().unwrap().join(rest));
+            return exists(std::env::home_dir().unwrap().join(local(rest, cfg!(windows))?));
         }
         // A diff names both sides, as a/src/main.rs and b/src/main.rs.
         let side = name.strip_prefix("a/").or(name.strip_prefix("b/"));
-        let names = [Some(name), side].into_iter().flatten();
-        names.flat_map(|name| self.all.iter().map(move |folder| folder.join(name))).find_map(exists)
+        let names = [Some(name), side].into_iter().flatten().filter_map(|name| local(name, cfg!(windows)));
+        names.flat_map(|name| self.all.iter().map(move |folder| folder.join(&name))).find_map(exists)
     }
 
     /// The file that a word names, with or without a line.
@@ -133,7 +194,7 @@ impl Folders {
         if let Some(path) = self.find(word) {
             return Some(Place { path, line: None, column: None });
         }
-        let (name, rest) = word.split_once(':').or_else(|| word.split_once('('))?;
+        let (name, rest) = split_place(word)?;
         let mut numbers = rest.split([':', ',', ')']).map_while(|number| number.parse().ok());
         Some(Place { path: self.find(name)?, line: numbers.next(), column: numbers.next() })
     }
@@ -176,7 +237,9 @@ pub fn from_address(address: &str) -> Option<Place> {
     if !host.is_empty() && host != "localhost" && !host.eq_ignore_ascii_case(&system::host_name()) {
         return None;
     }
-    let path = PathBuf::from(format!("/{}", decoded(path)?));
+    let path = decoded(path)?;
+    let path = if cfg!(windows) && has_drive(&path) { path } else { format!("/{path}") };
+    let path = PathBuf::from(local(&path, cfg!(windows))?);
     path.exists().then_some(Place { path, line: None, column: None })
 }
 

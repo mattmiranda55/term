@@ -777,22 +777,24 @@ fn general(term: &Term, k: &Kit) -> Vec<El> {
         section(k, "AI tools", alerts),
         section(k, "Commands", commands),
     ];
-    if cfg!(target_os = "macos") {
-        let editors = Editor::installed();
-        let names: Vec<&str> = editors.iter().map(|editor| editor.name()).collect();
-        let current = editors.iter().position(|editor| *editor == term.preferences.editor);
-        let picker = SegmentedControl::new(&names, current)
-            .key("editor")
-            .label("Open files in")
-            .fit()
-            .on_pick(move |term: &mut Term, index, _| {
-                term.preferences.editor = editors[index];
-                term.preferences.save();
-            })
-            .build(k);
-        let about = "Cmd+click a file name in a terminal. Folders open in Finder.";
-        sections.push(section(k, "Files", vec![line(k, "Open files in", about, picker)]));
-    }
+    let editors = Editor::installed();
+    let names: Vec<&str> = editors.iter().map(|editor| editor.name()).collect();
+    let current = editors.iter().position(|editor| *editor == term.preferences.editor);
+    let picker = SegmentedControl::new(&names, current)
+        .key("editor")
+        .label("Open files in")
+        .fit()
+        .on_pick(move |term: &mut Term, index, _| {
+            term.preferences.editor = editors[index];
+            term.preferences.save();
+        })
+        .build(k);
+    let about = if cfg!(target_os = "macos") {
+        "Cmd+click a file name in a terminal. Folders open in Finder."
+    } else {
+        "Ctrl+click a file name in a terminal. Folders open in Explorer."
+    };
+    sections.push(section(k, "Files", vec![line(k, "Open files in", about, picker)]));
     sections.push(section(k, "", rows));
     sections
 }

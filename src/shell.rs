@@ -1,4 +1,3 @@
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
@@ -355,11 +354,11 @@ pub struct Cursor {
 struct Process {
     child: Box<dyn Child + Send + Sync>,
     master: Box<dyn MasterPty + Send>,
-    terminal: Option<PathBuf>,
+    terminal: Option<process::Terminal>,
 }
 
 #[cfg(unix)]
-fn terminal_path(master: &dyn MasterPty) -> Option<PathBuf> {
+fn terminal(master: &dyn MasterPty, _: &dyn Child) -> Option<process::Terminal> {
     // The name of this end of the terminal, not the shell's end, is the one that ptsname answers with.
     let fd = master.as_raw_fd()?;
     let mut name = [0u8; 128];
@@ -369,12 +368,12 @@ fn terminal_path(master: &dyn MasterPty) -> Option<PathBuf> {
     }
     let failed = unsafe { ptsname_r(fd, name.as_mut_ptr().cast(), name.len()) } != 0;
     let name = std::ffi::CStr::from_bytes_until_nul(&name).ok()?;
-    (!failed).then(|| PathBuf::from(name.to_str().unwrap()))
+    (!failed).then(|| name.to_str().unwrap().into())
 }
 
 #[cfg(windows)]
-fn terminal_path(_: &dyn MasterPty) -> Option<PathBuf> {
-    None
+fn terminal(_: &dyn MasterPty, shell: &dyn Child) -> Option<process::Terminal> {
+    process::Terminal::new(shell.as_raw_handle()?)
 }
 
 /// A terminal screen, and the shell writing to it when there is one.
@@ -407,9 +406,13 @@ impl Drop for Shell {
         self.shared.ready.notify_one();
         self.shared.taken.notify_one();
         let Some(Process { mut child, master, terminal }) = self.process.take() else { return };
+        #[cfg(unix)]
         if let Some(terminal) = terminal {
             process::end_all(&terminal);
         }
+        // Windows ends the programs itself when the terminal closes.
+        #[cfg(windows)]
+        drop(terminal);
         // On its own thread, because a shell with unread output cannot exit until the pty closes.
         std::thread::spawn(move || {
             drop(master);
@@ -476,6 +479,8 @@ impl Shell {
     pub fn start(columns: u16, rows: u16, style: Style, command: CommandBuilder, wake: Waker) -> Shell {
         let pair = native_pty_system().openpty(pty_size(columns, rows)).unwrap();
         let child = pair.slave.spawn_command(command).unwrap();
+        // First, so that it knows everything that the shell starts.
+        let terminal = terminal(&*pair.master, &*child);
         drop(pair.slave);
 
         let (reader, mut writer) = link::open(&*pair.master);
@@ -494,7 +499,6 @@ impl Shell {
         std::thread::spawn(move || shared.read(reader));
         let shared = shell.shared.clone();
         std::thread::spawn(move || shared.parse(wake));
-        let terminal = terminal_path(&*pair.master);
         shell.process = Some(Process { child, master: pair.master, terminal });
         shell
     }
@@ -854,15 +858,21 @@ impl Shell {
     }
 
     /// A process of the user's in this terminal.
+    #[cfg(unix)]
     pub fn owner(&self, process: i32) -> Option<Owner> {
         process::owner(process, self.process.as_ref()?.terminal.as_ref()?)
     }
 
+    /// Programs are not continued on Windows yet.
+    #[cfg(windows)]
+    pub fn owner(&self, _: i32) -> Option<Owner> {
+        None
+    }
+
     /// Asks the running program to end.
     pub fn end_program(&self) {
-        #[cfg(unix)]
         if let Some(program) = self.program() {
-            unsafe { libc::kill(program, libc::SIGTERM) };
+            process::end(program);
         }
     }
 
@@ -917,12 +927,26 @@ impl Shell {
 
     #[cfg(windows)]
     pub fn foreground(&self) -> Option<i32> {
-        None
+        let (shell, program) = self.running()?;
+        program.or(Some(shell))
     }
 
+    #[cfg(unix)]
     fn program(&self) -> Option<i32> {
         let shell = self.process.as_ref()?.child.process_id()? as i32;
         self.foreground().filter(|pid| *pid != shell)
+    }
+
+    #[cfg(windows)]
+    fn program(&self) -> Option<i32> {
+        self.running()?.1
+    }
+
+    /// The shell, and the program that runs in it.
+    #[cfg(windows)]
+    fn running(&self) -> Option<(i32, Option<i32>)> {
+        let Process { child, terminal, .. } = self.process.as_ref()?;
+        Some(terminal.as_ref()?.running(child.process_id()? as i32))
     }
 
     fn send(&mut self, bytes: Vec<u8>) {
