@@ -1,4 +1,4 @@
-//! Every session in a window, grouped by the machine it is on.
+//! Every session in a window, grouped by the machine it is on. The splits of a tab share a row.
 
 use rune::{
     Color, El, KeyEvent, PopupAnchor, PopupItem, PopupMenu, ScrollSpec, TextEdit, TextStyle, Tx, col, el, icon, row, text,
@@ -11,16 +11,18 @@ use crate::drag::{self, Dragged, Spot};
 use crate::icons;
 use crate::jump::THIS_MACHINE;
 use crate::machines::{Login, Machine, Profile, Source};
-use crate::session::Kind;
+use crate::session::{Kind, Session};
 use crate::shell::State;
 use crate::system;
-use crate::tabs::PaneId;
+use crate::tabs::{PaneId, Tab, tab_widths};
 use crate::theme::MachineColor;
 use crate::window::Window;
 
 pub const WIDTH: f32 = 212.0;
 /// A machine with more logins than this gets a menu in place of a button for each.
 const MOST_BUTTONS: usize = 3;
+/// Leaves room beside the close button to click a split with a short name.
+const NARROWEST_SPLIT: f32 = 36.0;
 
 /// The form for a machine that Term saves.
 pub struct Editor {
@@ -233,8 +235,12 @@ pub fn view(term: &Term, window: &Window, accent: Color) -> El {
             list = list.child(el().h(8.0).shrink_by(0.0));
         }
         list = list.child(header(term, key, &group));
-        for pane in &group.panes {
-            list = list.child(session_row(term, window, &group, *pane));
+        let tab = |pane: &PaneId| window.tabs.iter().position(|tab| tab.contains(*pane));
+        for panes in group.panes.chunk_by(|one, next| tab(one) == tab(next)) {
+            list = list.child(match panes {
+                [pane] => session_row(term, window, &group, *pane),
+                _ => split_row(term, window, &group, panes),
+            });
         }
     }
     let note = |words: &str, color| text(words).font(font(11.0)).color(color).w_full().wrap().padding(8.0).shrink_by(0.0);
@@ -382,6 +388,27 @@ fn login_button(term: &Term, key: &str, row_key: &str, login: &Login) -> El {
         })
 }
 
+/// What the program is waiting for, or the message it sent.
+fn request(session: &Session) -> Option<String> {
+    let status = session.status.as_ref()?;
+    let asks = matches!(status.state, State::Notice | State::Finished | State::Failed | State::Blocked);
+    status.message.clone().filter(|_| asks)
+}
+
+fn request_line(term: &Term, request: &str) -> El {
+    text(request).font(font(11.0)).color(term.colors.secondary_text).truncate().w_full().pl(14.0)
+}
+
+fn name<'a>(term: &Term, group: &Group, session: &'a Session) -> (&'a str, Color) {
+    let colors = &term.colors;
+    let name = if session.name == group.name { "~" } else { &session.name };
+    (name, if session.kind == Kind::Remote { colors.machine(session.machine_color) } else { colors.text })
+}
+
+fn dot(term: &Term, session: &Session) -> El {
+    el().size(6.0, 6.0).shrink_by(0.0).radius(3.0).fill(session.color(&term.colors))
+}
+
 fn session_row(term: &Term, window: &Window, group: &Group, id: PaneId) -> El {
     let colors = &term.colors;
     let session = &term.panes[&id].session;
@@ -389,12 +416,8 @@ fn session_row(term: &Term, window: &Window, group: &Group, id: PaneId) -> El {
     let is_selected = tab.id == window.selected && tab.focused == id;
     let status = session.status.as_ref();
     let news = status.filter(|status| status.is_news());
-    // What the program is waiting for, or the message it sent.
-    let request = status
-        .filter(|status| matches!(status.state, State::Notice | State::Finished | State::Failed | State::Blocked))
-        .and_then(|status| status.message.clone());
-    let name = if session.name == group.name { "~" } else { &session.name };
-    let name_color = if session.kind == Kind::Remote { colors.machine(session.machine_color) } else { colors.text };
+    let request = request(session);
+    let (name, name_color) = name(term, group, session);
     let (detail_font, detail_color) = match news {
         Some(news) => (medium(11.0), news.color(colors)),
         None => (font(11.0), colors.secondary_text),
@@ -404,14 +427,13 @@ fn session_row(term: &Term, window: &Window, group: &Group, id: PaneId) -> El {
         .w_full()
         .gap(8.0)
         .items_center()
-        .child(el().size(6.0, 6.0).shrink_by(0.0).radius(3.0).fill(session.color(colors)))
+        .child(dot(term, session))
         .child(text(name).font(font(12.0)).color(name_color).truncate_middle().min_w(0.0).shrink())
         .child(el().grow(1.0).min_w(4.0))
         .child(detail.shrink_by(4.0).group_opacity(1.0, 0.0));
     let height = if request.is_some() { 44.0 } else { 28.0 };
-    let words = col().w_full().h_full().justify_center().gap(1.0).px(9.0).child(first).children(request.as_ref().map(|request| {
-        text(request).font(font(11.0)).color(colors.secondary_text).truncate().w_full().pl(14.0)
-    }));
+    let second = request.as_ref().map(|request| request_line(term, request));
+    let words = col().w_full().h_full().justify_center().gap(1.0).px(9.0).child(first).children(second);
     let close = el()
         .key("close")
         .absolute(WIDTH - 16.0 - 28.0, (height - 28.0) / 2.0)
@@ -439,6 +461,77 @@ fn session_row(term: &Term, window: &Window, group: &Group, id: PaneId) -> El {
     if !help.is_empty() {
         view = view.help(help);
     }
+    drag::source(view, Dragged { tab: tab.id, pane: Some(id) })
+}
+
+/// The splits of one tab beside each other.
+fn split_row(term: &Term, window: &Window, group: &Group, panes: &[PaneId]) -> El {
+    let colors = &term.colors;
+    let tab = window.tabs.iter().find(|tab| tab.contains(panes[0])).unwrap();
+    let status = |pane: &&PaneId| term.panes[pane].session.status.as_ref().map(|status| status.state);
+    let urgent = *panes.iter().max_by_key(status).unwrap();
+    let request_line = request(&term.panes[&urgent].session).map(|request| {
+        el().w_full()
+            .px(9.0)
+            .pb(4.0)
+            .on_press(move |term: &mut Term, tx: &mut Tx| term.show_pane(urgent, tx))
+            .child(request_line(term, &request))
+            .a11y_hidden()
+    });
+    // The dot, the gap and the space around them.
+    let natural = |pane: &PaneId| {
+        let name = name(term, group, &term.panes[pane].session).0;
+        ((rune::text::advance(name, font(12.0)) + 21.0).ceil() + 1.0).max(NARROWEST_SPLIT)
+    };
+    let natural: Vec<f32> = panes.iter().map(natural).collect();
+    let widths = tab_widths(&natural, WIDTH - 16.0 - 8.0);
+    let cells = panes.iter().zip(widths).map(|(pane, width)| split(term, window, group, tab, *pane, width));
+    let view = col()
+        .key(format!("splits-{}", tab.id))
+        .w_full()
+        .shrink_by(0.0)
+        .radius(7.0)
+        .child(row().w_full().h(28.0).px(4.0).children(cells))
+        .children(request_line);
+    if tab.id == window.selected { view.fill(colors.raised) } else { view.hover_fill(colors.panel) }
+}
+
+fn split(term: &Term, window: &Window, group: &Group, tab: &Tab, id: PaneId, width: f32) -> El {
+    let colors = &term.colors;
+    let session = &term.panes[&id].session;
+    let (name, name_color) = name(term, group, session);
+    let is_selected = tab.id == window.selected;
+    let has_keyboard = is_selected && tab.focused == id;
+    let opacity = if is_selected && !has_keyboard { 0.6 } else { 1.0 };
+    let words = text(name).font(font(12.0)).color(name_color.alpha(opacity)).truncate_middle();
+    // The names leave no room for a button, so it takes the place of the dot. In a crowded row it would be in the way.
+    let has_close = width >= NARROWEST_SPLIT;
+    let close = el()
+        .key("close")
+        .absolute(0.0, 0.0)
+        .size(16.0, 28.0)
+        .center()
+        .group_opacity(0.0, 1.0)
+        .label(format!("Close {name}"))
+        .on_press(move |term: &mut Term, tx: &mut Tx| term.confirm_closing_pane(id, tx))
+        .child(icon(&icons::CLOSE, 8.0).color(colors.text));
+    let view = row()
+        .key(format!("session-{id}"))
+        .size(width, 28.0)
+        .shrink_by(0.0)
+        .px(5.0)
+        .gap(5.0)
+        .items_center()
+        .hover_group()
+        .label(session.spoken_name())
+        .a11y_selected(has_keyboard)
+        .on_press(move |term: &mut Term, tx: &mut Tx| term.show_pane(id, tx))
+        .drag_preview_label(session.name.clone())
+        .child(dot(term, session).group_opacity(1.0, if has_close { 0.0 } else { 1.0 }))
+        .child(words.min_w(0.0).shrink().a11y_hidden())
+        .children(has_close.then_some(close));
+    let help = request(session).unwrap_or_else(|| session.location.clone());
+    let view = if help.is_empty() { view } else { view.help(help) };
     drag::source(view, Dragged { tab: tab.id, pane: Some(id) })
 }
 

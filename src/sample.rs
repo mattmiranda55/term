@@ -51,8 +51,32 @@ pub fn sample(term: &mut Term) {
     pane.session.name = "term".to_string();
     pane.session.detail = "main".to_string();
     fill(pane);
+    let ask = ProgramStatus {
+        state: State::Blocked,
+        app: Some("claude-code".to_string()),
+        message: Some("Wants to run a command".to_string()),
+    };
+    let splits: [&[&str]; 3] = [&["term", "api"], &["term", "api", "logs", "~"], &["a folder with quite a long name", "website", "api"]];
+    for (number, names) in splits.into_iter().enumerate() {
+        let mut tab = term.make_tab();
+        let pose = |term: &mut Term, tab: &Tab, name: &str| {
+            let pane = term.panes.get_mut(&tab.focused).unwrap();
+            pane.is_posed = true;
+            pane.session.name = name.to_string();
+            pane.session.status = (number == 2 && name == "website").then(|| ask.clone());
+        };
+        pose(term, &tab, names[0]);
+        for name in &names[1..] {
+            let split = term.make_tab();
+            pose(term, &split, name);
+            tab.insert(split, tab.focused, Direction::Right);
+        }
+        term.windows[1].tabs.push(tab);
+    }
     term.windows[1].is_focused = true;
     term.windows[1].has_sidebar = true;
+    let window = &mut term.windows[1];
+    window.selected = window.tabs[2].id;
     let profile = |name: &str, host: &str, user: &str| Profile {
         name: name.to_string(),
         host: host.to_string(),

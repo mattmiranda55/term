@@ -182,6 +182,31 @@ fn a_session_in_the_sidebar_can_be_shown_and_closed() {
 }
 
 #[test]
+fn the_splits_of_a_tab_share_a_row_on_each_machine() {
+    let mut desk = desk();
+    desk.command('d', false);
+    desk.command('d', false);
+    desk.command('t', false);
+    desk.settle();
+    let ids = panes(&desk);
+    let place = |desk: &mut Desk, pane: PaneId| desk.find(&format!("session-{pane}"));
+    let places = [0, 1, 2, 3].map(|index| place(&mut desk, ids[index]));
+    assert!(places[0].1 == places[1].1 && places[1].1 == places[2].1 && places[2].1 < places[3].1);
+    assert!(places[0].0 < places[1].0 && places[1].0 < places[2].0);
+    let target = Target { host: "db".to_string(), user: String::new(), port: String::new() };
+    desk.runtime.update(|term, _| {
+        let pane = term.panes.get_mut(&ids[1]).unwrap();
+        pane.is_posed = true;
+        pane.session.target = Some(target);
+    });
+    desk.settle();
+    let places = [0, 1, 2, 3].map(|index| place(&mut desk, ids[index]));
+    assert!(places[0].1 == places[2].1 && places[2].1 < places[3].1 && places[3].1 < places[1].1);
+    desk.click(places[1]);
+    assert_eq!(desk.window().selected_tab().unwrap().focused, ids[1]);
+}
+
+#[test]
 fn a_login_connects_in_a_new_tab() {
     let mut desk = desk();
     // Four logins do not fit as buttons.
