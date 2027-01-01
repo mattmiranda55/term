@@ -130,6 +130,19 @@ $setup = Start-Process build\Term-Setup.exe $quiet -Wait -PassThru
 Check "it installs again over an open Term" ($setup.ExitCode -eq 0)
 Get-Process Term -ErrorAction SilentlyContinue | Stop-Process -Force
 
+# As when Term updates itself: the installer waits until Term has quit, and opens the new one.
+$term = Start-Process $app -PassThru
+Start-Sleep 5
+$setup = Start-Process build\Term-Setup.exe ($quiet + "/UPDATE=$($term.Id)") -PassThru
+Start-Sleep 5
+Check "an update waits for Term" (-not $term.HasExited -and -not $setup.HasExited)
+Stop-Process -Id $term.Id -Force
+Check "an update finishes" ($setup.WaitForExit(60000) -and $setup.ExitCode -eq 0)
+Start-Sleep 5
+$new = Get-Process Term -ErrorAction SilentlyContinue
+Check "an update opens Term again" ($new.Count -eq 1 -and $new.Id -ne $term.Id)
+$new | Stop-Process -Force
+
 # A new user does not always have this key yet.
 if (-not (Test-Path $run)) { New-Item $run | Out-Null }
 New-ItemProperty $run -Name Term -Value $app -Force | Out-Null

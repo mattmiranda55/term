@@ -42,6 +42,7 @@ mod tabs;
 mod templates;
 mod theme;
 mod tray;
+mod update;
 mod url;
 mod window;
 #[cfg(windows)]

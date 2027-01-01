@@ -43,3 +43,34 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: 
 
 [Run]
 Filename: "{app}\Term.exe"; Description: "Open Term"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Term.exe"; Flags: nowait; Check: IsUpdate
+
+[Code]
+function OpenProcess(Access: Cardinal; Inherit: Boolean; Id: Cardinal): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Process: THandle; Milliseconds: Cardinal): Cardinal;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Process: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+{ Term starts this with /UPDATE and its process number when it updates itself. }
+function IsUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|}') <> '';
+end;
+
+function InitializeSetup: Boolean;
+var
+  Process: THandle;
+begin
+  if IsUpdate then
+  begin
+    Process := OpenProcess($100000 { SYNCHRONIZE }, False, StrToInt(ExpandConstant('{param:UPDATE|}')));
+    if Process <> 0 then
+    begin
+      WaitForSingleObject(Process, 30000);
+      CloseHandle(Process);
+    end;
+  end;
+  Result := True;
+end;

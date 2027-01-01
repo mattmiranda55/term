@@ -34,6 +34,7 @@ mod settings;
 mod shells;
 mod tabs;
 mod templates;
+mod update;
 mod windows;
 
 pub use desk::fake_shell;

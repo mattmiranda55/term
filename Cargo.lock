@@ -768,6 +768,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-http"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=d139a5fbb6fb49b76dc804aecb3fb7d6dbf3589c#d139a5fbb6fb49b76dc804aecb3fb7d6dbf3589c"
+
+[[package]]
 name = "rune-hunspell"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=d139a5fbb6fb49b76dc804aecb3fb7d6dbf3589c#d139a5fbb6fb49b76dc804aecb3fb7d6dbf3589c"
@@ -1219,6 +1224,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-update"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=d139a5fbb6fb49b76dc804aecb3fb7d6dbf3589c#d139a5fbb6fb49b76dc804aecb3fb7d6dbf3589c"
+dependencies = [
+ "libc",
+ "rune-base64",
+ "rune-http",
+ "rune-json",
+ "rune-rand",
+ "rune-sha",
+]
+
+[[package]]
 name = "rune-vector"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=d139a5fbb6fb49b76dc804aecb3fb7d6dbf3589c#d139a5fbb6fb49b76dc804aecb3fb7d6dbf3589c"
@@ -1489,6 +1507,7 @@ dependencies = [
  "rune-objc",
  "rune-rand",
  "rune-sha",
+ "rune-update",
  "rune-window",
 ]
 

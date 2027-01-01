@@ -11,6 +11,7 @@ rune-notify = { git = "https://github.com/anomalyco/rune", rev = "d139a5fbb6fb49
 rune-base64 = { git = "https://github.com/anomalyco/rune", rev = "d139a5fbb6fb49b76dc804aecb3fb7d6dbf3589c" }
 rune-rand = { git = "https://github.com/anomalyco/rune", rev = "d139a5fbb6fb49b76dc804aecb3fb7d6dbf3589c" }
 rune-sha = { git = "https://github.com/anomalyco/rune", rev = "d139a5fbb6fb49b76dc804aecb3fb7d6dbf3589c" }
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "d139a5fbb6fb49b76dc804aecb3fb7d6dbf3589c", default-features = false, features = ["ed25519", "net"] }
 rune-window = { git = "https://github.com/anomalyco/rune", rev = "d139a5fbb6fb49b76dc804aecb3fb7d6dbf3589c" }
 libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "d02969b987f5bb413bff1a08e42c5ad70af4acf8", features = ["vendored"] }
 portable-pty = "0.9.0"
@@ -18,6 +19,10 @@ libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rune-objc = { git = "https://github.com/anomalyco/rune", rev = "d139a5fbb6fb49b76dc804aecb3fb7d6dbf3589c", features = ["app-kit", "foundation"] }
+
+# Makes signed releases for the tests.
+[dev-dependencies]
+rune-update = { git = "https://github.com/anomalyco/rune", rev = "d139a5fbb6fb49b76dc804aecb3fb7d6dbf3589c", default-features = false, features = ["manifest-sign"] }
 
 [profile.release]
 debug = "line-tables-only"
