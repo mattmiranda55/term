@@ -176,7 +176,7 @@ scripts/release.sh
 
 It builds the Mac app here and puts it in a draft release. GitHub Actions then builds the Windows app and its installer and adds them to the draft. The script waits for that, signs both for the updates and publishes the release. If it was interrupted while it waited, run `scripts/publish.sh`.
 
-The key for the signatures is in `~/.config/term/update-key` and never in this repository. `scripts/make-update-key.sh` makes it, once. Without that key, installed copies cannot be updated anymore, so keep a copy of it somewhere safe.
+The key for the signatures is in Bitwarden as "Term update key", and never in this repository. The scripts read it with the [Bitwarden CLI](https://bitwarden.com/help/cli/) and ask for your master password when the vault is locked. `scripts/make-update-key.sh` made it. Without that key, installed copies cannot be updated anymore.
 
 ## Tests
 

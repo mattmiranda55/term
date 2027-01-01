@@ -5,6 +5,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 stop() { echo "$1" >&2; exit 1; }
+. scripts/vault.sh
 
 version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)"
 tag="v$version"
@@ -16,8 +17,9 @@ git fetch --quiet --tags origin main
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || stop "Push main first, and release from main."
 [ -z "$(git tag --list "$tag")" ] || stop "$tag is already released. Raise the version in Cargo.toml and Info.plist."
 [ -s update-key.pub ] || stop "There is no key for updates. Run scripts/make-update-key.sh first."
-key="${TERM_UPDATE_KEY:-$HOME/.config/term/update-key}"
-[ -f "$key" ] || stop "The key for updates is not at $key."
+# Now, so that nothing has to wait for the password later.
+unlock_vault
+check_key
 releases="$(gh release list --limit 100 --json tagName --jq '.[].tagName')"
 if grep -qxF "$tag" <<< "$releases"; then
     stop "There is already a draft of $tag. Delete it on GitHub first."
