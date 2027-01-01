@@ -1,7 +1,9 @@
 //! Looks for updates, offers them in every window, and installs them while Term quits.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
@@ -25,7 +27,8 @@ pub struct Updates {
 }
 
 struct Ready {
-    /// The copy of Term to replace.
+    /// The copy of Term to replace. The installer on Windows knows where it is.
+    #[cfg(target_os = "macos")]
     app: PathBuf,
     /// The unpacked app, or the installer on Windows.
     new: PathBuf,
@@ -92,7 +95,7 @@ impl Term {
     /// Asks before it installs anything.
     pub fn offer_update(&mut self, tx: &mut Tx) {
         let Some(release) = self.updates.found.clone().filter(|_| !self.updates.is_installing) else { return };
-        let Some(app) = installed() else {
+        let Some(program) = installed() else {
             let question = format!("Term {} is out", release.version);
             let detail = "This copy of Term cannot update itself. You can download the new one from GitHub.";
             if system::ask(&question, detail, "Open Download Page", "Not Now") && tx.open_url(PAGE).is_err() {
@@ -109,7 +112,7 @@ impl Term {
         self.update_tray();
         let handle = self.app.clone();
         std::thread::spawn(move || {
-            let ready = prepare(&release, app);
+            let ready = prepare(&release, program);
             handle.update(move |term, tx| match ready {
                 Ok(ready) => {
                     term.updates.ready = Some(ready);
@@ -148,17 +151,17 @@ impl Term {
 }
 
 /// Downloads the release and does everything that can be done before Term quits.
+#[cfg(target_os = "macos")]
 fn prepare(release: &Release, app: PathBuf) -> Result<Ready> {
     let download = release.download(&UreqTransport::new(), &download_folder())?;
-    #[cfg(target_os = "macos")]
-    let new = {
-        let new = unpack(&download, &app);
-        let _ = fs::remove_dir_all(download_folder());
-        new?
-    };
-    #[cfg(windows)]
-    let new = download;
-    Ok(Ready { app, new })
+    let new = unpack(&download, &app);
+    let _ = fs::remove_dir_all(download_folder());
+    Ok(Ready { new: new?, app })
+}
+
+#[cfg(windows)]
+fn prepare(release: &Release, _: PathBuf) -> Result<Ready> {
+    Ok(Ready { new: release.download(&UreqTransport::new(), &download_folder())? })
 }
 
 impl Ready {
