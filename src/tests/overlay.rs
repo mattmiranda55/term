@@ -105,7 +105,26 @@ fn a_movement_that_is_never_drawn_ends() {
     let mut desk = overlay();
     desk.runtime.update(|term, _| term.close_overlay());
     std::thread::sleep(std::time::Duration::from_millis(1050));
-    assert!(desk.runtime.state.reveal.as_ref().unwrap().is_over());
+    desk.draw();
+    assert!(desk.runtime.state.reveal.is_none());
+}
+
+#[test]
+fn a_movement_takes_its_whole_time() {
+    let mut desk = overlay();
+    // At 60 frames a second, and with a few frames to appear or to leave.
+    let frames = |desk: &mut Desk| {
+        (0..60).position(|_| {
+            desk.draw();
+            desk.runtime.state.reveal.is_none()
+        })
+    };
+    desk.runtime.update(|term, _| term.close_overlay());
+    let out = frames(&mut desk).unwrap();
+    assert!((8..14).contains(&out), "{out}");
+    desk.runtime.update(|term, tx| term.toggle_overlay(tx));
+    let back = frames(&mut desk).unwrap();
+    assert!((13..19).contains(&back), "{back}");
 }
 
 #[test]
@@ -119,8 +138,7 @@ fn it_moves_out_of_the_edge_and_back() {
     assert!(desk.runtime.state.is_overlay_open);
     assert_eq!(desk.window().area, area, "the shell keeps its size");
     std::thread::sleep(std::time::Duration::from_millis(300));
-    desk.draw();
-    desk.draw();
+    desk.settle();
     assert!(desk.runtime.state.is_overlay_open, "the old timer must not close it");
     assert!(desk.runtime.state.reveal.is_none());
     assert!(desk.has("resize-height"));

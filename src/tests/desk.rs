@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::sync::mpsc::{Receiver, channel};
 
-use rune::{Env, Key, KeyEvent, Mods, Runtime};
+use rune::{Env, Key, KeyEvent, Mods, PresentedOutcome, Runtime};
 
 use crate::app::{OVERLAY, Term, app};
 use crate::overlay;
@@ -25,6 +25,14 @@ pub fn fake_shell((columns, rows): (u16, u16), style: Style) -> Option<Shell> {
 
 pub fn use_fake_shells() {
     TYPED.set(Some(Vec::new()));
+}
+
+/// Draws the next frame, and says that it is on the screen.
+fn draw(window: &mut Runtime<Term>) {
+    window.frame(1.0 / 60.0);
+    for waiting in window.core_mut().take_after_presented() {
+        window.core_mut().answer_after_presented(waiting, PresentedOutcome::Presented(None));
+    }
 }
 
 pub const COMMAND: Mods = if cfg!(target_os = "macos") {
@@ -70,10 +78,9 @@ impl Desk {
     }
 
     pub fn draw(&mut self) {
-        let seconds = 1.0 / 60.0;
-        self.runtime.frame(seconds);
+        draw(&mut self.runtime);
         for window in self.runtime.shared_window_keys().into_iter().map(str::to_string).collect::<Vec<_>>() {
-            self.runtime.with_window(&window, |window| window.frame(seconds));
+            self.runtime.with_window(&window, draw);
         }
     }
 

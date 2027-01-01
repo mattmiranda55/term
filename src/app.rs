@@ -41,7 +41,7 @@ const HIDDEN_REFRESH: Duration = Duration::from_secs(1);
 /// Nothing tells when a program starts or ends, so a sidebar in view looks this often.
 const SIDEBAR_REFRESH: Duration = Duration::from_secs(1);
 
-/// How often the overlay is drawn while it moves in or out.
+/// How soon to look again at something that is about to change.
 const FRAME: Duration = Duration::from_millis(8);
 
 pub struct Term {
@@ -647,7 +647,7 @@ impl Term {
 
     // Events
 
-    fn poll(&mut self, _seconds: f64, tx: &mut Tx) -> bool {
+    fn poll(&mut self, seconds: f64, tx: &mut Tx) -> bool {
         let mut changed = false;
         let ended: Vec<PaneId> = self.panes.iter().filter(|(_, pane)| pane.has_ended()).map(|(id, _)| *id).collect();
         for pane in ended {
@@ -670,14 +670,7 @@ impl Term {
             self.see_panes();
             changed = true;
         }
-        if let Some(reveal) = &self.reveal {
-            changed = true;
-            if reveal.is_over() {
-                self.reveal = None;
-            } else {
-                tx.wake_after(FRAME);
-            }
-        }
+        changed |= self.move_overlay(seconds, tx);
         if self.update_shown() {
             changed = true;
             self.refresh_after(REFRESH);
@@ -1062,12 +1055,14 @@ fn overlay_options() -> WindowOptions {
     const IGNORES_CYCLE: usize = 1 << 6;
     const OVER_FULL_SCREEN: usize = 1 << 8;
     const FLOATING: isize = 3;
+    let options = WindowOptions::default().visible(false).borderless(true).transparent(true).resizable(false);
     if cfg!(target_os = "macos") {
         let spaces = ALL_SPACES | TRANSIENT | IGNORES_CYCLE | OVER_FULL_SCREEN;
-        WindowOptions::launcher_panel().macos(|mac| mac.level(FLOATING).collection_behavior(spaces).shadow(false))
+        // Not Rune's launcher panel: that one does not notice when macOS has put it on the screen, and then it can stay
+        // empty for a quarter of a second.
+        options.macos(|mac| mac.nonactivating_panel(true).level(FLOATING).collection_behavior(spaces).shadow(false))
     } else {
-        let options = WindowOptions::default().visible(false).borderless(true).transparent(true);
-        options.always_on_top(true).resizable(false).windows(|windows| windows.tool_window(true))
+        options.always_on_top(true).windows(|windows| windows.tool_window(true))
     }
 }
 

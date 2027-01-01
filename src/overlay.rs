@@ -1,9 +1,8 @@
 //! The panel that opens over other apps from an edge of the screen. It has its own tabs.
 
-use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-use rune::{Cursor, Cx, DisplayTarget, Drag, El, OverlayPlacement, Phase, SystemMaterial, TextStyle, Tx, el, icon, row, text};
+use rune::{Cursor, Cx, DisplayTarget, Drag, El, OverlayPlacement, Phase, PresentedOutcome, SystemMaterial, TextStyle, Tx, el, icon, row, text};
 
 use crate::app::{OVERLAY, Term};
 use crate::commands::Command;
@@ -56,28 +55,41 @@ pub struct Reveal {
     is_showing: bool,
     /// How much was in view before.
     from: f32,
+    /// How much is in view now, from 0 to 1.
+    part: f32,
     created: Instant,
-    /// Set by the first frame, because the system can take a while to show the panel.
-    started: Cell<Option<Instant>>,
+    stage: Stage,
+}
+
+/// The system takes a while to show a panel, and the movement must not start or end out of sight.
+#[derive(Clone, Copy, PartialEq)]
+enum Stage {
+    /// The next frame is the first one.
+    New,
+    /// The first frame is on its way to the screen.
+    Appearing,
+    /// Since this time, on the clock of the overlay's window. None until the next frame.
+    Moving(Option<f64>),
+    /// The last frame of a movement out is on its way to the screen.
+    Leaving,
 }
 
 impl Reveal {
     fn new(is_showing: bool, from: f32) -> Reveal {
-        Reveal { is_showing, from, created: Instant::now(), started: Cell::new(None) }
+        let stage = if is_showing && from == 0.0 { Stage::New } else { Stage::Moving(None) };
+        Reveal { is_showing, from, part: from, created: Instant::now(), stage }
     }
 
-    fn part(&self) -> f32 {
-        let started = self.started.get().unwrap_or_else(Instant::now);
-        self.started.set(Some(started));
+    /// Returns whether it has arrived.
+    fn move_to(&mut self, clock: f64, started: f64) -> bool {
         let length = if self.is_showing { SHOW } else { HIDE };
-        let time = (started.elapsed().as_secs_f32() / length.as_secs_f32()).min(1.0);
-        if self.is_showing { self.from + (1.0 - self.from) * (1.0 - (1.0 - time).powi(2)) } else { self.from * (1.0 - time * time) }
-    }
-
-    pub fn is_over(&self) -> bool {
-        let length = if self.is_showing { SHOW } else { HIDE };
-        // A panel that is not drawn must not keep Term awake.
-        self.created.elapsed() >= LONGEST || self.started.get().is_some_and(|started| started.elapsed() >= length)
+        let time = ((clock - started) as f32 / length.as_secs_f32()).clamp(0.0, 1.0);
+        self.part = if self.is_showing {
+            self.from + (1.0 - self.from) * (1.0 - (1.0 - time).powi(2))
+        } else {
+            self.from * (1.0 - time * time)
+        };
+        time == 1.0
     }
 }
 
@@ -125,7 +137,7 @@ impl Term {
             screen: beside_screen.unwrap_or_else(system::active_screen),
             anchor: beside,
         };
-        let part = self.reveal.as_ref().map_or(0.0, Reveal::part);
+        let part = self.reveal.as_ref().map_or(0.0, |reveal| reveal.part);
         self.is_overlay_open = true;
         self.reveal = Some(Reveal::new(true, part));
         self.place_overlay(layout, self.saved_size(layout.edge));
@@ -146,18 +158,70 @@ impl Term {
         if !self.is_overlay_open {
             return;
         }
-        let part = self.reveal.as_ref().map_or(1.0, Reveal::part);
+        let part = self.reveal.as_ref().map_or(1.0, |reveal| reveal.part);
         self.is_overlay_open = false;
         self.reveal = Some(Reveal::new(false, part));
         self.app.wake();
-        // A timer, because a delayed frame would leave an invisible panel holding the keyboard.
-        self.after(HIDE, |term| {
-            if !term.is_overlay_open {
-                term.app.close();
-                term.make_room.close();
-                term.after_making_room();
+        // The movement ends first, most of the time. A delayed frame must not leave an invisible panel with the keyboard.
+        let created = self.reveal.as_ref().unwrap().created;
+        self.after(2 * HIDE, move |term| {
+            if term.reveal.as_ref().is_some_and(|reveal| reveal.created == created) {
+                term.end_reveal();
             }
         });
+    }
+
+    fn end_reveal(&mut self) {
+        self.reveal = None;
+        if !self.is_overlay_open {
+            self.app.close();
+            self.make_room.close();
+            self.after_making_room();
+        }
+    }
+
+    /// Moves the overlay for the next frame of its window. Returns whether it has to be drawn again.
+    pub fn move_overlay(&mut self, clock: f64, tx: &mut Tx) -> bool {
+        // Every window has its own clock.
+        let Some(reveal) = self.reveal.as_mut().filter(|_| tx.window_key() == Some(OVERLAY)) else { return false };
+        // A panel that is not drawn must not keep Term awake.
+        if reveal.created.elapsed() >= LONGEST {
+            self.end_reveal();
+            return true;
+        }
+        match reveal.stage {
+            Stage::New => reveal.stage = Stage::Appearing,
+            Stage::Appearing | Stage::Leaving => {
+                tx.wake_after(LONGEST);
+                return false;
+            }
+            Stage::Moving(started) => {
+                let started = started.unwrap_or(clock);
+                reveal.stage = Stage::Moving(Some(started));
+                if !reveal.move_to(clock, started) {
+                    // At the next frame of the display.
+                    tx.wake_after(Duration::ZERO);
+                    return true;
+                }
+                if reveal.is_showing {
+                    self.end_reveal();
+                    return true;
+                }
+                reveal.stage = Stage::Leaving;
+            }
+        }
+        let created = reveal.created;
+        tx.after_presented(move |term: &mut Term, outcome, tx| {
+            let Some(reveal) = term.reveal.as_mut().filter(|reveal| reveal.created == created) else { return };
+            if reveal.stage == Stage::Leaving {
+                term.end_reveal();
+                return;
+            }
+            let is_seen = matches!(outcome, PresentedOutcome::Presented(_));
+            reveal.stage = if is_seen { Stage::Moving(Some(tx.clock())) } else { Stage::New };
+            tx.wake_after(Duration::ZERO);
+        });
+        true
     }
 
     /// Applies a new edge, or make room being turned on or off, to an overlay that is already open.
@@ -297,7 +361,7 @@ pub fn view(term: &Term, cx: &mut Cx<Term>) -> El {
     // Clicking a tab must not take the keyboard away from the terminal.
     cx.keyboard_focus_only();
     let part = match &term.reveal {
-        Some(reveal) if !cx.is_reduced_motion() => reveal.part(),
+        Some(reveal) if !cx.is_reduced_motion() => reveal.part,
         _ => f32::from(term.is_overlay_open),
     };
     let hidden = layout.hidden_part(frame);
