@@ -15,6 +15,13 @@ use crate::tabs::Rect;
 #[cfg(windows)]
 use crate::windows as native;
 
+/// Whether this is Term Dev, for trying changes. It is an app of its own, so that it can run next to Term and never
+/// touches Term's settings. scripts/build-app.sh turns the feature on.
+pub const IS_DEV: bool = cfg!(any(debug_assertions, feature = "dev"));
+/// The same as in the app's Info.plist.
+pub const APP_ID: &str = if IS_DEV { "com.mattmiranda55.term-dev" } else { "com.mattmiranda55.term" };
+pub const APP_NAME: &str = if IS_DEV { "Term Dev" } else { "Term" };
+
 /// Tests and pictures must not touch the user's settings, sounds or system. Rune alone does not count a test as
 /// headless until its first window is made.
 pub fn is_offscreen() -> bool {
@@ -37,7 +44,7 @@ pub fn ask(question: &str, detail: &str, action: &str, other: &str) -> bool {
     {
         use rune::{MessageButton, MessageDialog};
         // Without a title, Windows writes "Error" there.
-        let dialog = MessageDialog::warning(question).title("Term").detail(detail);
+        let dialog = MessageDialog::warning(question).title(APP_NAME).detail(detail);
         let buttons = [MessageButton::default_action(action), MessageButton::cancel(other)];
         dialog.buttons(buttons).show() == Some(0)
     }
@@ -46,7 +53,7 @@ pub fn ask(question: &str, detail: &str, action: &str, other: &str) -> bool {
 /// Shows a message with only an OK button.
 pub fn tell(what: &str, why: &str) {
     if !is_offscreen() {
-        rune::MessageDialog::info(what).title("Term").detail(why).show();
+        rune::MessageDialog::info(what).title(APP_NAME).detail(why).show();
     }
 }
 

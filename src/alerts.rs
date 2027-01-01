@@ -111,7 +111,7 @@ impl Alerts {
 /// Call before the app runs, so that no click is missed.
 pub fn listen(app: AppHandle<Term>) {
     #[cfg(windows)]
-    rune_notify::register(&rune_notify::Identity::new("com.mattmiranda55.term", "Term")).unwrap();
+    rune_notify::register(&rune_notify::Identity::new(crate::system::APP_ID, crate::system::APP_NAME)).unwrap();
     rune_notify::on_click(move |click| {
         app.update(move |term, tx| {
             let pane = term.alerts.shown.iter().copied().find(|pane| id(*pane) == click.id);

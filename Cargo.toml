@@ -3,6 +3,10 @@ name = "term"
 version = "0.2.0"
 edition = "2024"
 
+# Makes Term Dev, see src/system.rs.
+[features]
+dev = []
+
 [dependencies]
 # Every Rune line needs the same commit.
 rune = { git = "https://github.com/anomalyco/rune", rev = "d139a5fbb6fb49b76dc804aecb3fb7d6dbf3589c" }

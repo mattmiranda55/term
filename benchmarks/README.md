@@ -22,7 +22,7 @@ The other computer has to be a Mac with Apple silicon and macOS 26 or later.
    ```bash
    git clone git@github.com:mattmiranda55/term.git
    cd term
-   scripts/build-app.sh
+   scripts/build-app.sh --release
    ```
 
 The app is signed ad hoc, so no certificate or Apple ID is needed.

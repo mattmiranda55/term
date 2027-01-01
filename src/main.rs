@@ -69,7 +69,10 @@ fn main() {
         if !system::is_offscreen() {
             system::watch_apps(handle.clone());
             term.tray = Some(tray::new(handle.clone()));
-            update::watch(handle);
+            // An update would put Term in the place of Term Dev.
+            if !system::IS_DEV {
+                update::watch(handle);
+            }
         }
         term.recover_windows();
         if !is_login {

@@ -26,8 +26,19 @@ const CORNER: f32 = 14.0;
 /// How far from an edge the pointer can grab it, and from a corner.
 const REACH: f32 = 5.0;
 const CORNER_REACH: f32 = 14.0;
-pub const SHORTCUT: &str = if cfg!(target_os = "macos") { "cmd+`" } else { "ctrl+`" };
-pub const WAITING_SHORTCUT: &str = if cfg!(target_os = "macos") { "cmd+shift+`" } else { "ctrl+shift+`" };
+/// Term Dev has others, because only one app can have a shortcut that works everywhere.
+pub const SHORTCUT: &str = match (cfg!(target_os = "macos"), system::IS_DEV) {
+    (true, false) => "cmd+`",
+    (true, true) => "cmd+option+`",
+    (false, false) => "ctrl+`",
+    (false, true) => "ctrl+alt+`",
+};
+pub const WAITING_SHORTCUT: &str = match (cfg!(target_os = "macos"), system::IS_DEV) {
+    (true, false) => "cmd+shift+`",
+    (true, true) => "cmd+option+shift+`",
+    (false, false) => "ctrl+shift+`",
+    (false, true) => "ctrl+alt+shift+`",
+};
 
 const SHOW: Duration = Duration::from_millis(220);
 const HIDE: Duration = Duration::from_millis(140);

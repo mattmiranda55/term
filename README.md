@@ -126,8 +126,10 @@ scripts/build-app.sh
 ```
 
 ```bash
-open build/Term.app
+open "build/Term Dev.app"
 ```
+
+This makes Term Dev, an app of its own with a green icon. It has its own settings and windows, so it can run next to the Term that you use. Its shortcuts for the overlay and the waiting session also need Option: Cmd+Option+` and Cmd+Option+Shift+`. It does not look for updates. `cargo run` uses the same settings. To build Term itself, add `--release` to the script.
 
 ## Build for Windows
 

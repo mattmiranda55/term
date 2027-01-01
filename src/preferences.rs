@@ -17,8 +17,6 @@ use crate::tabs::Rect;
 use crate::templates::Template;
 use crate::theme::{CursorShape, Look, MachineColor};
 
-const APP_ID: &str = "com.mattmiranda55.term";
-
 /// Where a window was: its top left corner, its size, and the display's scale, in pixels.
 pub type Frame = (i32, i32, u32, u32, f64);
 
@@ -80,7 +78,7 @@ pub struct Preferences {
 impl Preferences {
     /// Tests and pictures start with the defaults and save nothing.
     pub fn open() -> Preferences {
-        Preferences::load(if system::is_offscreen() { Prefs::memory() } else { Prefs::open(APP_ID) })
+        Preferences::load(if system::is_offscreen() { Prefs::memory() } else { Prefs::open(system::APP_ID) })
     }
 
     pub fn load(store: Prefs) -> Preferences {

@@ -70,7 +70,7 @@ fn run(command: &mut Command) -> Result<()> {
 
 /// Asks once. Returns whether Term has moved, and has to quit so that the new copy can open.
 pub fn offer(term: &mut Term) -> bool {
-    if system::is_offscreen() || !term.preferences.offers_to_move || mac::has_other_copies() {
+    if system::IS_DEV || system::is_offscreen() || !term.preferences.offers_to_move || mac::has_other_copies() {
         return false;
     }
     let Some(copy) = std::env::current_exe().ok().and_then(|program| Copy::downloaded(&program)) else { return false };

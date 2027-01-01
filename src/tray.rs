@@ -4,13 +4,14 @@ use rune::{AppHandle, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec};
 
 use crate::app::Term;
 use crate::commands::Command;
+use crate::system;
 
 /// Twice the size of the icon in points.
 const SIZE: u32 = 44;
 
 pub fn new(app: AppHandle<Term>) -> Tray {
-    let spec = TraySpec::new("com.mattmiranda55.term", "Term", icon())
-        .tooltip("Term")
+    let spec = TraySpec::new(system::APP_ID, system::APP_NAME, icon())
+        .tooltip(system::APP_NAME)
         .menu(menu(&Shown::default()))
         .menu_on_primary_click(true);
     Tray::new(spec, move |event| {

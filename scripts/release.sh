@@ -25,10 +25,12 @@ if grep -qxF "$tag" <<< "$releases"; then
     stop "There is already a draft of $tag. Delete it on GitHub first."
 fi
 
-scripts/build-app.sh
+scripts/build-app.sh --release
 archive="build/Term-macOS-arm64.zip"
 rm -f "$archive"
 ditto -c -k --keepParent build/Term.app "$archive"
+# Nobody should open this one by mistake, because the next release replaces it.
+rm -r build/Term.app
 
 notes='- `Term-macOS-arm64.zip` is for a Mac with Apple silicon. macOS blocks it the first time: see [how to open it](https://github.com/mattmiranda55/term#download).
 - `Term-Setup.exe` installs Term on Windows, without an admin password. Windows warns about it the first time: see [how to open it](https://github.com/mattmiranda55/term#download).

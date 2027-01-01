@@ -1035,7 +1035,7 @@ impl Term {
 }
 
 fn window_spec(key: &str, size: (f32, f32)) -> SharedWindowSpec<Term> {
-    SharedWindowSpec::new(key, "Term", size, window::view)
+    SharedWindowSpec::new(key, system::APP_NAME, size, window::view)
         .min_size(window::SMALLEST)
         // Where macOS puts them back whenever the title changes, so that they stay still.
         .titlebar(Titlebar::new(window::TITLE_BAR).traffic_lights(9.0, 9.0))
@@ -1103,7 +1103,7 @@ pub fn app() -> App<Term> {
                 term.page.show_tab(4);
             }),
         ],
-        ..AppSpec::new("Term", overlay::SIZE, || unreachable!(), overlay::view)
+        ..AppSpec::new(system::APP_NAME, overlay::SIZE, || unreachable!(), overlay::view)
     })
     // Unlike `windowless`, this waits until the system has told how the app was started.
     .windowless_if(|_| true);

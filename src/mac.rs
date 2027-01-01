@@ -311,7 +311,7 @@ pub fn can_write(folder: &Path) -> bool {
 
 /// Whether Term is running more than once.
 pub fn has_other_copies() -> bool {
-    let id = rune_objc::NSString::from_str("com.mattmiranda55.term");
+    let id = rune_objc::NSString::from_str(crate::system::APP_ID);
     NSRunningApplication::with_bundle_identifier(&id).to_vec().len() > 1
 }
 

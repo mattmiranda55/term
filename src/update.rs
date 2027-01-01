@@ -188,6 +188,9 @@ impl Ready {
 /// The installed copy of Term that is running. None when it cannot replace itself: then it does not run as an app, or
 /// was not installed, or is in a folder that it may not change.
 fn installed() -> Option<PathBuf> {
+    if system::IS_DEV {
+        return None;
+    }
     let program = std::env::current_exe().ok()?;
     #[cfg(target_os = "macos")]
     {
