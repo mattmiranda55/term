@@ -11,6 +11,7 @@ use crate::session::{Kind, Session};
 use crate::shell::{ProgramStatus, Shell, State};
 use crate::ssh::Target;
 use crate::tabs::{Direction, Tab};
+use crate::templates::Template;
 use crate::theme::MachineColor;
 
 /// The overlay, and a window with three tabs and a split.
@@ -183,4 +184,40 @@ pub fn readme(term: &mut Term) {
     term.open_overlay();
     term.reveal = None;
     term.overlay.is_focused = true;
+}
+
+/// The box with past commands and templates, in a window and in the overlay.
+pub fn recall(term: &mut Term) {
+    readme(term);
+    let template = |name: &str, command: &str| Template { name: name.to_string(), command: command.to_string() };
+    term.preferences.templates = vec![
+        template("gco", "git checkout {{branch=main}}"),
+        template("dl", "docker logs -f --tail {{lines=100}} {{container}}"),
+        template("mig", "php artisan migrate --database={{database}}"),
+    ];
+    term.history.commands = [
+        "git push -u origin checkout",
+        "docker logs -f --tail 50 shop-web",
+        "git checkout -b gift-cards",
+        "php artisan migrate --database=orders",
+        "composer install --no-dev --optimize-autoloader",
+        "ssh deploy@10.0.0.1 -t 'cd /srv/shop && tail -f log/access.log'",
+        "git rebase -i origin/main",
+        "docker compose up -d",
+        "git log --oneline -6",
+        "npm test",
+    ]
+    .map(str::to_string)
+    .to_vec();
+    let key = term.windows[1].key.clone();
+    term.open_recall(&key);
+    term.open_recall(crate::app::OVERLAY);
+}
+
+/// A template with its blanks.
+pub fn template(term: &mut Term) {
+    recall(term);
+    for key in [term.windows[1].key.clone(), crate::app::OVERLAY.to_string()] {
+        term.show_template(&key, 1);
+    }
 }

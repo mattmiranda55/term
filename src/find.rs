@@ -23,8 +23,7 @@ impl Term {
     pub fn open_find(&mut self, key: &str, tx: &mut Tx) {
         let last = self.last_find.clone();
         let window = self.window_mut(key).unwrap();
-        window.jump = None;
-        window.layout_name = None;
+        window.close_boxes();
         let mut query = window.find.take().map_or_else(|| TextEdit::new(&last), |find| find.query);
         (query.anchor, query.focus) = (0, query.text.len());
         window.find = Some(Find { query, has_keyboard: true });

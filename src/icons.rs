@@ -45,6 +45,11 @@ pub static DOWN: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M3.5 5.5L8 10L12.5 5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
+pub static TEMPLATE: Icon = Icon {
+    name: "template",
+    view: 16.0,
+    body: r#"<path d="M5.5 2.8C3.8 2.8 4.4 5.2 4 6.6C3.8 7.4 3.2 8 2.4 8C3.2 8 3.8 8.6 4 9.4C4.4 10.8 3.8 13.2 5.5 13.2M10.5 2.8C12.2 2.8 11.6 5.2 12 6.6C12.2 7.4 12.8 8 13.6 8C12.8 8 12.2 8.6 12 9.4C11.6 10.8 12.2 13.2 10.5 13.2" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#,
+};
 pub static LAYOUT: Icon = Icon {
     name: "layout",
     view: 16.0,

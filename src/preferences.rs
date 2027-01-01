@@ -14,6 +14,7 @@ use crate::overlay;
 use crate::saved::{SavedLayout, SavedWindow};
 use crate::system;
 use crate::tabs::Rect;
+use crate::templates::Template;
 use crate::theme::{CursorShape, Look, MachineColor};
 
 const APP_ID: &str = "com.mattmiranda55.term";
@@ -23,6 +24,9 @@ pub type Frame = (i32, i32, u32, u32, f64);
 
 /// The name, host, user and port.
 type SavedProfile = [String; 4];
+
+/// The short name and the command.
+type SavedTemplate = [String; 2];
 
 /// The process, the normal frame and the changed frame of another app's window.
 type SavedRoom = (i32, [f32; 4], [f32; 4]);
@@ -66,6 +70,7 @@ pub struct Preferences {
     pub open_windows: Vec<SavedWindow>,
     pub overlay_tabs: Option<SavedWindow>,
     pub layouts: Vec<SavedLayout>,
+    pub templates: Vec<Template>,
     /// Why the last change was not saved.
     pub error: Option<String>,
 }
@@ -95,6 +100,7 @@ impl Preferences {
         let editor = store.get::<String>("editor");
         let changes: Vec<SavedRoom> = store.get("roomChanges").unwrap_or_default();
         let profiles: Vec<SavedProfile> = store.get("sshProfiles").unwrap_or_default();
+        let templates: Vec<SavedTemplate> = store.get("templates").unwrap_or_default();
         let hidden: Vec<String> = store.get("hiddenSSHHosts").unwrap_or_default();
         let colors: Vec<(String, String)> = store.get("machineColors").unwrap_or_default();
         Preferences {
@@ -142,6 +148,7 @@ impl Preferences {
             open_windows: store.get("openWindows").unwrap_or_default(),
             overlay_tabs: store.get("overlayTabs"),
             layouts: store.get("layouts").unwrap_or_default(),
+            templates: templates.into_iter().map(|[name, command]| Template { name, command }).collect(),
             error: None,
             store,
         }
@@ -192,6 +199,7 @@ impl Preferences {
             open_windows,
             overlay_tabs,
             layouts,
+            templates,
             error: _,
         } = self;
         let changes: Vec<SavedRoom> = room_changes
@@ -200,6 +208,8 @@ impl Preferences {
             .collect();
         let profiles: Vec<SavedProfile> =
             profiles.iter().cloned().map(|Profile { name, host, user, port }| [name, host, user, port]).collect();
+        let templates: Vec<SavedTemplate> =
+            templates.iter().cloned().map(|Template { name, command }| [name, command]).collect();
         let hidden: Vec<String> = hidden_hosts.iter().cloned().collect();
         let colors: Vec<(String, String)> =
             machine_colors.iter().map(|(machine, color)| (machine.clone(), color.id().to_string())).collect();
@@ -233,6 +243,7 @@ impl Preferences {
         put(store, "openWindows", Some(open_windows.clone()))?;
         put(store, "overlayTabs", overlay_tabs.clone())?;
         put(store, "layouts", Some(layouts.clone()))?;
+        put(store, "templates", Some(templates))?;
         put(store, "windowFrame", *frame)
     }
 }

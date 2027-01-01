@@ -11,6 +11,8 @@ use crate::tabs::PaneId;
 use crate::theme::Colors;
 
 const WIDTH: f32 = 420.0;
+/// For commands, which are long.
+const WIDE: f32 = 640.0;
 const ROW: f32 = 32.0;
 const SHOWN_ROWS: usize = 8;
 
@@ -67,7 +69,7 @@ impl Term {
     pub fn open_jump(&mut self, key: &str) {
         let entries = self.jump_entries(key);
         if let Some(window) = self.window_mut(key) {
-            window.layout_name = None;
+            window.close_boxes();
             window.jump = Some(Jump { query: TextEdit::new(""), index: 0, entries });
         }
         self.settle();
@@ -194,10 +196,24 @@ pub fn view(term: &Term, key: &str, jump: &Jump) -> El {
 
 /// A panel near the top of the window. A press outside closes it.
 pub fn panel(colors: &Colors, key: &'static str, parts: Vec<El>, close: impl Fn(&mut Term) + 'static) -> El {
+    panel_of(WIDTH, colors, key, parts, close)
+}
+
+pub fn wide_panel(colors: &Colors, key: &'static str, parts: Vec<El>, close: impl Fn(&mut Term) + 'static) -> El {
+    panel_of(WIDE, colors, key, parts, close)
+}
+
+fn panel_of(
+    width: f32,
+    colors: &Colors,
+    key: &'static str,
+    parts: Vec<El>,
+    close: impl Fn(&mut Term) + 'static,
+) -> El {
     let panel = col()
         .key(key)
         .w_full()
-        .max_w(WIDTH)
+        .max_w(width)
         .padding(8.0)
         .gap(6.0)
         .radius(12.0)

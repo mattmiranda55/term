@@ -4,11 +4,11 @@ use std::path::{Path, PathBuf};
 
 use rune::{
     Color, Cx, El, FileDialogOptions, KeyEvent, LoginItemStatus, MacWindowOptions, PopupItem, PopupMenu, ScrollSpec, SharedWindowSpec, TextEdit, Tx,
-    WindowOptions, col, el, row, text,
+    WindowOptions, col, edit_access, el, row, text,
 };
 use rune_kit_core::{
     Button, ColorPicker, Combobox, ComboboxOption, ComboboxState, Hsv, IconButton, Kit, Popover, SegmentedControl,
-    Slider, Switch,
+    Slider, Switch, TextInput,
 };
 
 use crate::alerts;
@@ -19,12 +19,16 @@ use crate::files::Editor;
 use crate::icons;
 use crate::layout::Edge;
 use crate::layouts;
+use crate::pane;
 use crate::preferences::Preferences;
 use crate::shells;
 use crate::system;
+use crate::templates::Template;
 use crate::theme::{self, CursorShape, Look, THEMES, Theme};
 
 pub const KEY: &str = "settings";
+/// The tab with the templates.
+const TEMPLATES: usize = 3;
 const SIZE: (f32, f32) = (520.0, 640.0);
 const FONT_SIZES: std::ops::RangeInclusive<f32> = 9.0..=28.0;
 const CARD: (f32, f32) = (108.0, 58.0);
@@ -45,6 +49,8 @@ pub struct Page {
     pub reports_error: Option<String>,
     pub alerts_blocked: bool,
     can_move_windows: bool,
+    /// The fields for each template's short name and command.
+    pub templates: Vec<(TextEdit, TextEdit)>,
 }
 
 impl Default for Page {
@@ -61,6 +67,7 @@ impl Default for Page {
             reports_error: None,
             alerts_blocked: false,
             can_move_windows: system::can_move_windows(),
+            templates: Vec::new(),
         }
     }
 }
@@ -119,7 +126,9 @@ impl Term {
     pub fn open_settings(&mut self) {
         self.is_settings_open = true;
         // Start at login can also be changed in the system's settings, so it is read every time.
-        self.page = Page { login: system::login_status(), ..Page::default() };
+        let templates = self.preferences.templates.iter();
+        let templates = templates.map(|template| (TextEdit::new(&template.name), TextEdit::new(&template.command)));
+        self.page = Page { login: system::login_status(), templates: templates.collect(), ..Page::default() };
         alerts::check_permission(self.app.clone());
         self.app.open_shared_window(spec());
     }
@@ -211,9 +220,10 @@ pub fn view(term: &Term, cx: &mut Cx<Term>) -> El {
         0 => appearance(term, k, &mut layer),
         1 => overlay(term, k),
         2 => saved_layouts(term, k),
+        TEMPLATES => command_templates(term, k),
         _ => general(term, k),
     };
-    let tabs = SegmentedControl::new(&["Appearance", "Overlay", "Layouts", "General"], Some(term.page.tab))
+    let tabs = SegmentedControl::new(&["Appearance", "Overlay", "Layouts", "Templates", "General"], Some(term.page.tab))
         .key("tabs")
         .label("Settings")
         .as_tabs()
@@ -529,6 +539,84 @@ fn saved_layouts(term: &Term, k: &Kit) -> Vec<El> {
         rows.push(line(k, &layout.name, &term.layout_places(&layout.tab), control));
     }
     vec![section(k, "", rows)]
+}
+
+// Templates
+
+fn command_templates(term: &Term, k: &Kit) -> Vec<El> {
+    let how = "Type the short name in a terminal and press Tab. Write {{name}} where the command changes, or \
+               {{name=value}} to start with a value.";
+    let how = text(how).font(k.ty.small).color(k.c.text_muted).w_full().wrap().py(12.0);
+    let add = Button::new("Add Template").on_press(|term: &mut Term, tx: &mut Tx| term.make_template("", tx));
+    let mut rows = vec![row().w_full().gap(16.0).items_center().child(how.grow(1.0).min_w(0.0)).child(add.build(k).key("add-template"))];
+    let templates = &term.preferences.templates;
+    for (index, (name, command)) in term.page.templates.iter().enumerate() {
+        let input = |edit: &TextEdit, label: &str, hint: &str, slot: fn(&mut (TextEdit, TextEdit)) -> &mut TextEdit| {
+            TextInput::new(edit)
+                .label(label)
+                .placeholder(hint)
+                .text_style(pane::fixed_font(&term.preferences.look, 12.0))
+                .width(None)
+                .on_edit(edit_access(move |term: &mut Term| slot(&mut term.page.templates[index])))
+                .on_change(|term: &mut Term, _: &mut Tx| term.save_templates())
+                .build(k)
+        };
+        let remove = IconButton::new(&icons::CLOSE)
+            .help("Remove")
+            .on_press(move |term: &mut Term, _: &mut Tx| term.remove_template(index))
+            .build(k)
+            .key(format!("remove-template-{index}"));
+        let name = input(name, "Short name", "gco", |template| &mut template.0);
+        let command = input(command, "Command", "git checkout {{branch=main}}", |template| &mut template.1);
+        let fields = row()
+            .w_full()
+            .gap(8.0)
+            .items_center()
+            .child(el().key(format!("template-name-{index}")).w(90.0).shrink_by(0.0).child(name))
+            .child(el().key(format!("template-command-{index}")).grow(1.0).min_w(0.0).child(command))
+            .child(remove.shrink_by(0.0));
+        let problem = templates.get(index).and_then(|template| template.problem(&templates[..index]));
+        let problem = problem.map(|problem| {
+            text(problem).key(format!("template-problem-{index}")).font(k.ty.small).color(k.c.text_muted)
+        });
+        rows.push(col().w_full().py(10.0).gap(6.0).child(fields).children(problem));
+    }
+    vec![section(k, "", rows)]
+}
+
+impl Term {
+    /// Shows a new template in the settings, with the keyboard in its short name.
+    pub fn make_template(&mut self, command: &str, tx: &mut Tx) {
+        self.show_settings(tx);
+        self.page.tab = TEMPLATES;
+        self.page.templates.push((TextEdit::new(""), TextEdit::new(command)));
+        self.save_templates();
+        let place = format!("template-name-{}", self.page.templates.len() - 1);
+        tx.in_window(KEY, move |tx| {
+            tx.scroll_into_view(place.clone());
+            tx.focus_in(place, "input", false);
+        });
+    }
+
+    fn save_templates(&mut self) {
+        let templates = self.page.templates.iter();
+        let templates = templates.map(|(name, command)| Template {
+            name: name.text.trim().to_string(),
+            command: command.text.clone(),
+        });
+        self.preferences.templates = templates.collect();
+        self.preferences.save();
+    }
+
+    fn remove_template(&mut self, index: usize) {
+        let template = &self.preferences.templates[index];
+        let question = format!("Remove the template \"{}\"?", template.name);
+        let is_empty = *template == Template::default();
+        if is_empty || system::confirm(&question, &template.command, "Remove") {
+            self.page.templates.remove(index);
+            self.save_templates();
+        }
+    }
 }
 
 // General

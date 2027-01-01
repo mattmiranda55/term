@@ -43,19 +43,28 @@ Press 'echo typed> "{%}TEMP{%}\typed.txt"{ENTER}'
 Press 'dir \{ENTER}'
 Picture "2-typed"
 Check "a typed command runs" ((Get-Content "$env:TEMP\typed.txt" -ErrorAction SilentlyContinue) -eq "typed")
+Add-Content "$env:USERPROFILE\.bash_history" 'echo recalled> "%TEMP%\recalled.txt"'
+Press '^+h'
+Press 'recalled'
+Picture "3-past-commands"
+# The first Return types the command, and the second runs it.
+Press '{ENTER}'
+Check "a past command waits for Return" (-not (Test-Path "$env:TEMP\recalled.txt"))
+Press '{ENTER}'
+Check "a past command runs" ((Get-Content "$env:TEMP\recalled.txt" -ErrorAction SilentlyContinue) -eq "recalled")
 Press '^+d'
-Picture "3-split"
+Picture "4-split"
 Check "a split starts a shell" ((Shells) -eq 2)
 Press '^`'
 # The first time takes a while without a graphics card.
 Start-Sleep 4
-Picture "4-overlay"
+Picture "5-overlay"
 Check "the overlay starts a shell" ((Shells) -eq 3)
 Press '^`'
 $before = Windows
 Press '^+,'
 Start-Sleep 2
-Picture "5-settings"
+Picture "6-settings"
 Check "the settings open" ((Windows) -eq $before + 1)
 $term.Refresh()
 Check "Term still runs after that" (-not $term.HasExited)

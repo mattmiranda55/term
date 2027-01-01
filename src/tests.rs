@@ -24,6 +24,7 @@ mod machines;
 mod move_app;
 mod overlay;
 mod reconnect;
+mod recall;
 mod reports;
 mod resume;
 mod room;
@@ -32,6 +33,7 @@ mod sessions;
 mod settings;
 mod shells;
 mod tabs;
+mod templates;
 mod windows;
 
 pub use desk::fake_shell;

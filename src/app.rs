@@ -7,13 +7,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rune::{
-    App, AppHandle, AppSpec, CloseResponse, Ime, KeyEvent, QuitResponse, SharedWindowSpec, Titlebar, Tray, Tx,
+    App, AppHandle, AppSpec, CloseResponse, Ime, Key, KeyEvent, Mods, QuitResponse, SharedWindowSpec, Titlebar, Tray, Tx,
     WindowHandle, WindowOptions,
 };
 
 use crate::alerts::{Alert, Alerts};
 use crate::commands::{self, Command};
 use crate::drag::{Dragged, Spot};
+use crate::history::History;
 use crate::machines::{Connection, Machines};
 use crate::make_room::MakeRoom;
 use crate::overlay::{self, Place, Resizing, Reveal};
@@ -76,6 +77,7 @@ pub struct Term {
     pub unopened_overlay: Option<SavedWindow>,
     /// What the find bar last looked for.
     pub last_find: String,
+    pub history: History,
     next_id: u64,
     refresh_at: Option<Instant>,
 }
@@ -115,6 +117,7 @@ impl Term {
             option_is_alt: false,
             stepped_aside: None,
             last_find: String::new(),
+            history: History::new(),
             next_id: 1,
             refresh_at: None,
         }
@@ -742,6 +745,10 @@ impl Term {
             self.run(command, &key, tx);
             return true;
         }
+        let is_plain_tab = event.key == Key::Tab && event.mods == Mods::default();
+        if is_plain_tab && !has_field && self.expand(&key, tx) {
+            return true;
+        }
         !has_field && self.focused_pane(&key).is_some_and(|pane| pane.key(event, tx))
     }
 
@@ -837,6 +844,7 @@ impl Term {
                 }
             }
             Command::Jump => self.toggle_jump(key, tx),
+            Command::Recall => self.toggle_recall(key, tx),
             Command::Sidebar => self.toggle_sidebar(key),
             Command::Focus(direction) => match tab.neighbor(direction, area) {
                 Some(pane) => self.focus_pane(pane),
@@ -1074,10 +1082,17 @@ pub fn app() -> App<Term> {
                 term.windows[0].find = None;
                 term.windows[0].layout_name = Some(rune::TextEdit::new("server"));
             }),
+            ("recall", crate::sample::recall),
+            ("template", crate::sample::template),
+            ("template-settings", |term| {
+                crate::sample::recall(term);
+                term.open_settings();
+                term.page.show_tab(3);
+            }),
             ("general-settings", |term| {
                 crate::sample(term);
                 term.page.alerts_blocked = true;
-                term.page.show_tab(3);
+                term.page.show_tab(4);
             }),
         ],
         ..AppSpec::new("Term", overlay::SIZE, || unreachable!(), overlay::view)

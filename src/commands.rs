@@ -34,6 +34,8 @@ pub enum Command {
     /// Counted from 0.
     Layout(usize),
     Jump,
+    /// Searches past commands and templates.
+    Recall,
     Sidebar,
     Reconnect,
     /// Goes to the session that most needs the user.
@@ -104,6 +106,8 @@ pub fn find(event: &KeyEvent, base: Option<char>) -> Option<Command> {
         ('g', true) => Command::FindNext(false),
         ('k', false) => Command::Jump,
         ('k', true) => Command::Clear,
+        // macOS hides the app with Cmd+H.
+        ('h', _) if shift == is_mac => Command::Recall,
         ('s', true) => Command::SaveLayout,
         ('o', true) => Command::SendToOverlay,
         ('r', false) => Command::Reconnect,
@@ -133,6 +137,7 @@ pub fn menu_items() -> Vec<MenuItem<Term>> {
         MenuItem::separator().menu("Shell"),
         item("Shell", "Save Tab as Layout...", "cmd+shift+s", Command::SaveLayout),
         MenuItem::separator().menu("Shell"),
+        item("Shell", "Past Commands and Templates...", "cmd+shift+h", Command::Recall),
         item("Shell", "Reconnect", "cmd+r", Command::Reconnect),
         item("View", "Show or Hide Sidebar", "cmd+ctrl+s", Command::Sidebar),
         item("View", "Jump to...", "cmd+k", Command::Jump),

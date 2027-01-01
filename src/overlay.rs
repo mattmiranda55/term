@@ -15,6 +15,7 @@ use crate::pane::{self, PADDING};
 use crate::session::Kind;
 use crate::system;
 use crate::tabs::{Rect, Tab, TabId};
+use crate::window;
 
 /// Until the user resizes it.
 pub const SIZE: (f32, f32) = (650.0, 240.0);
@@ -316,6 +317,8 @@ pub fn view(term: &Term, cx: &mut Cx<Term>) -> El {
         content = content.child(terminal.fill(pane.background().alpha(opacity)).child(screen.child(pane.view())));
         content = content.children(find::bar(term, &term.overlay, tab.focused, area));
         content = content.children(reconnect::bar(term, tab.focused, area));
+        let place = el().key("box").absolute(area.x, area.y).size(area.width, area.height);
+        content = content.children(window::command_box(term, &term.overlay).map(|command_box| place.child(command_box)));
     }
     let mut panel = el().key("panel").absolute(x, y).size(width, height).corners(corners).clip_corners(corners);
     if term.preferences.blurs && opacity < 1.0 {

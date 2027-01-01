@@ -866,16 +866,23 @@ impl Shell {
         }
     }
 
+    /// Whether a program such as an editor has taken the whole screen.
+    pub fn is_full_screen(&self) -> bool {
+        self.terminal().0.active_screen().unwrap() == ScreenKind::Alternate
+    }
+
+    /// The text to the left of the cursor, in its row.
+    pub fn text_before_cursor(&self) -> String {
+        let screen = self.terminal();
+        row_text(&screen, screen.0.cursor_y().unwrap(), screen.0.cursor_x().unwrap())
+    }
+
     /// The last lines with text, up to the cursor.
     pub fn last_lines(&self, count: usize) -> String {
         let screen = self.terminal();
         let mut lines: Vec<String> = Vec::new();
         for y in (0..=screen.0.cursor_y().unwrap()).rev() {
-            let cells = (0..self.columns).map(|x| {
-                let cell = screen.0.grid_ref(Point::Active(Coordinate { x, y: y.into() })).unwrap();
-                char::from_u32(cell.cell().unwrap().codepoint().unwrap().into()).unwrap()
-            });
-            let line: String = cells.collect();
+            let line = row_text(&screen, y, self.columns);
             if !line.trim_matches([' ', '\0']).is_empty() {
                 lines.insert(0, line);
             }
@@ -902,13 +909,14 @@ impl Shell {
         process::folder(self.foreground()?)
     }
 
+    /// The process that gets what the user types.
     #[cfg(unix)]
-    fn foreground(&self) -> Option<i32> {
+    pub fn foreground(&self) -> Option<i32> {
         self.process.as_ref()?.master.process_group_leader()
     }
 
     #[cfg(windows)]
-    fn foreground(&self) -> Option<i32> {
+    pub fn foreground(&self) -> Option<i32> {
         None
     }
 
@@ -932,6 +940,15 @@ impl Shell {
             let _ = self.input.send(bytes);
         }
     }
+}
+
+/// The first columns of a row. Cells without text are NUL.
+fn row_text(screen: &Screen, y: u16, columns: u16) -> String {
+    let cells = (0..columns).map(|x| {
+        let cell = screen.0.grid_ref(Point::Active(Coordinate { x, y: y.into() })).unwrap();
+        char::from_u32(cell.cell().unwrap().codepoint().unwrap().into()).unwrap()
+    });
+    cells.collect()
 }
 
 /// One key going down or up.
