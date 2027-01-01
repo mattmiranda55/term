@@ -100,6 +100,8 @@ Windows does not know Term either, and can show "Windows protected your PC". Cli
 
 A copy you build yourself opens without the warning.
 
+Term looks for a new version when it starts and once a day. An Update button then shows at the top of each window. It asks first, and then Term installs the new version and opens again. Turn this off in Settings under General. `Term-Windows-x64.exe` cannot replace itself, so its button opens the download page. Version 0.1.0 does not look for updates yet.
+
 ## Good to know
 
 - Pick the shell and the folder that new windows start in, in Settings under General.
@@ -137,7 +139,7 @@ To build it yourself, install [rustup](https://rustup.rs), the Visual Studio C++
 cargo build --release
 ```
 
-The installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php) from `installer/Term.iss`. After each build, GitHub Actions installs Term, opens it, types a command, brings back a past one, opens a tab in the same folder, opens a file with a click, closes a terminal with a running program, splits it, opens the overlay, takes pictures of the screen, installs over it and uninstalls it (`installer/test.ps1`).
+The installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php) from `installer/Term.iss`. After each build, GitHub Actions installs Term, opens it, types a command, brings back a past one, opens a tab in the same folder, opens a file with a click, closes a terminal with a running program, splits it, opens the overlay, takes pictures of the screen, installs over it, updates it while it is open and uninstalls it (`installer/test.ps1`).
 
 Term starts Command Prompt unless you pick another shell, such as Git Bash or PowerShell, in Settings under General.
 
@@ -162,7 +164,7 @@ The Windows version compiles, but it has not been used on a PC yet. These are mi
 - On Windows, Term never looks for a file on another machine that a program printed, such as `\\server\file`, because looking already sends your login there.
 - Programs tell Term how to continue them through the Program Resume Protocol (OSC 7577), also an open standard. Term only believes a program that runs in that terminal and knows its secret token. The command goes to the program without passing through the shell, so nothing in it can run as something else.
 - Shells report their commands through OSC 133, which other terminals use too.
-- The app is signed ad hoc, never with a certificate.
+- The app is signed ad hoc, never with a certificate. Updates are signed with our own key instead, and Term refuses one without the right signature.
 
 ## Release
 
@@ -172,7 +174,9 @@ Set the new version in `Cargo.toml` and `Info.plist`, run `cargo check` so that 
 scripts/release.sh
 ```
 
-It builds the Mac app here and puts it in a draft release. GitHub Actions then builds the Windows app and its installer, adds them to the same release and publishes it.
+It builds the Mac app here and puts it in a draft release. GitHub Actions then builds the Windows app and its installer and adds them to the draft. The script waits for that, signs both for the updates and publishes the release. If it was interrupted while it waited, run `scripts/publish.sh`.
+
+The key for the signatures is in `~/.config/term/update-key` and never in this repository. `scripts/make-update-key.sh` makes it, once. Without that key, installed copies cannot be updated anymore, so keep a copy of it somewhere safe.
 
 ## Tests
 
