@@ -61,6 +61,14 @@ fn folder(name: &str) -> PathBuf {
 }
 
 #[test]
+fn the_key_in_term_refuses_other_keys() {
+    let key = generate_keypair().unwrap();
+    let web = web(manifest("2.0.0", b"new", Some(&key)), b"new");
+    let source = Source { manifest: MANIFEST.to_string(), ..Source::official() };
+    assert!(source.find(&web, "1.0.0").is_err());
+}
+
+#[test]
 fn a_newer_signed_release_is_found_and_downloaded() {
     let key = generate_keypair().unwrap();
     let web = web(manifest("2.0.0", b"new", Some(&key)), b"new");

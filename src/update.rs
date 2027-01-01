@@ -64,7 +64,7 @@ impl Term {
         }
         let app = self.app.clone();
         std::thread::spawn(move || {
-            let found = Source::official().and_then(|source| source.find(&UreqTransport::new(), env!("CARGO_PKG_VERSION")));
+            let found = Source::official().find(&UreqTransport::new(), env!("CARGO_PKG_VERSION"));
             app.update(move |term, tx| term.checked(found, asked, tx));
         });
     }

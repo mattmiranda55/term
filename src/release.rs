@@ -13,7 +13,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 /// scripts/publish.sh adds this file to every release. It says what the newest version is, and has its signatures.
 const MANIFEST: &str = "https://github.com/mattmiranda55/term/releases/latest/download/latest.json";
-/// scripts/make-update-key.sh fills this in. Term looks for no updates while it is empty.
+/// scripts/make-update-key.sh made this. The secret half is in Bitwarden.
 const KEY: &str = include_str!("../update-key.pub");
 
 /// What the signatures are made for. scripts/publish.sh uses the same names.
@@ -35,9 +35,8 @@ pub struct Release {
 }
 
 impl Source {
-    pub fn official() -> Result<Source> {
-        let key = read_key(KEY).ok_or("this version of Term has no key for updates")?;
-        Ok(Source { manifest: MANIFEST.to_string(), key })
+    pub fn official() -> Source {
+        Source { manifest: MANIFEST.to_string(), key: read_key(KEY) }
     }
 
     /// The newest release, when it is newer than `current`.
@@ -75,13 +74,9 @@ impl Source {
 }
 
 /// 64 hexadecimal digits.
-fn read_key(text: &str) -> Option<[u8; 32]> {
-    let text = text.trim();
-    if text.is_empty() {
-        return None;
-    }
-    let digits = text.as_bytes().chunks(2).map(|pair| u8::from_str_radix(str::from_utf8(pair).unwrap(), 16).unwrap());
-    Some(digits.collect::<Vec<u8>>().try_into().expect("update-key.pub has a key of the wrong length"))
+fn read_key(text: &str) -> [u8; 32] {
+    let digits = text.trim().as_bytes().chunks(2).map(|pair| u8::from_str_radix(str::from_utf8(pair).unwrap(), 16).unwrap());
+    digits.collect::<Vec<u8>>().try_into().expect("update-key.pub has a key of the wrong length")
 }
 
 fn platform() -> TargetPlatform {
